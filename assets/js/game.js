@@ -639,7 +639,7 @@
       }
     };
 
-    // Céu HDRI (Poly Haven, CC0): tenta a pasta assets/ e depois o site; se falhar, fica o céu procedural
+    // Céu HDRI (Poly Haven, CC0): carrega do provedor remoto; em caso de falha, mantém o céu procedural
     const Hdri = {
       files: { day: 'kloofendal_48d_partly_cloudy_puresky', golden: 'kloppenheim_06_puresky', night: 'kloppenheim_02_puresky', rain: 'kloofendal_overcast_puresky' },
       level: { day: 0.6, golden: 0.5, night: 1.0, rain: 0.7 },
@@ -654,7 +654,6 @@
         this.cache[name] = {};
         const file = this.files[name] + '_1k.hdr';
         const urls = ['https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/' + file];
-        if (location.protocol !== 'file:') urls.unshift('assets/' + file);
         const load = i => {
           if (i >= urls.length) return console.warn('HDRI indisponível:', file);
           new THREE.RGBELoader().load(urls[i], tex => {
