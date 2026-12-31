@@ -1,26 +1,99 @@
 extends Node3D
-## M04: mobiliario urbano modular. Usa Quaternius quando importado;
-## quando o pack nao existe, mantém marcos procedurais leves.
+## Mobiliário urbano PBR do Quaternius em MultiMesh:
+## bueiros (Prop_ManholeCover), drenos (Prop_Drain), floreiras e balizadores.
 
 const BASE := "res://assets/quaternius/downtown/Exports/glTF (Godot)/"
-const PLANTER := "Prop_Planter_Single.gltf"
-const BOLLARD := "Prop_Bollard.gltf"
+const FILES := {
+	"planter": "Prop_Planter_Single.gltf",
+	"bollard": "Prop_Bollard.gltf",
+	"manhole": "Prop_ManholeCover.gltf",
+	"drain": "Prop_Drain.gltf",
+}
 
 var terrain
 var roads
 var prop_count := 0
 var imported_prop_count := 0
-var _library: Dictionary = {}
+var _templates: Dictionary = {}
 
 
 func _ready() -> void:
-	for filename in [PLANTER, BOLLARD]:
-		var path: String = BASE + filename
+	for key in FILES.keys():
+		var path: String = BASE + String(FILES[key])
 		if ResourceLoader.exists(path):
-			var resource: Resource = ResourceLoader.load(path)
-			if resource is PackedScene:
-				_library[filename] = resource
+			var res: Resource = ResourceLoader.load(path)
+			if res is PackedScene:
+				var tpl: Dictionary = _extract_template(res as PackedScene)
+				if not tpl.is_empty():
+					_templates[key] = tpl
 	rebuild()
+
+
+func _collect(node: Node, xf: Transform3D, out: Array[Dictionary]) -> void:
+	var cur: Transform3D = xf
+	if node is Node3D:
+		cur = xf * (node as Node3D).transform
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		out.append({"mesh": (node as MeshInstance3D).mesh, "xf": cur})
+	for child in node.get_children():
+		_collect(child, cur, out)
+
+
+func _extract_template(scene: PackedScene) -> Dictionary:
+	var root: Node = scene.instantiate()
+	if not (root is Node3D):
+		root.free()
+		return {}
+	var parts: Array[Dictionary] = []
+	_collect(root, Transform3D.IDENTITY, parts)
+	var min_v := Vector3(INF, INF, INF)
+	var max_v := Vector3(-INF, -INF, -INF)
+	for p in parts:
+		var m: Mesh = p["mesh"]
+		var xf: Transform3D = p["xf"]
+		var b: AABB = m.get_aabb()
+		for i in range(8):
+			var c: Vector3 = xf * (b.position + Vector3(b.size.x * float(i & 1), b.size.y * float((i >> 1) & 1), b.size.z * float((i >> 2) & 1)))
+			min_v = min_v.min(c)
+			max_v = max_v.max(c)
+	root.free()
+	if parts.is_empty():
+		return {}
+	return {"parts": parts, "min": min_v, "max": max_v, "size": max_v - min_v}
+
+
+func _normalize_xf(tpl: Dictionary, target_width: float, world_pos: Vector3, yaw: float) -> Transform3D:
+	var sz: Vector3 = tpl["size"]
+	var min_v: Vector3 = tpl["min"]
+	var max_v: Vector3 = tpl["max"]
+	var fp: float = maxf(sz.x, sz.z)
+	if fp < 0.0001:
+		fp = 1.0
+	var s: float = target_width / fp
+	var pivot_fix := Vector3(-(min_v.x + max_v.x) * 0.5 * s, -min_v.y * s, -(min_v.z + max_v.z) * 0.5 * s)
+	var basis := Basis(Vector3.UP, yaw)
+	return Transform3D(basis.scaled(Vector3.ONE * s), world_pos + basis * pivot_fix)
+
+
+func _emit_prop_batch(label: String, key: String, xfs: Array[Transform3D]) -> void:
+	if xfs.is_empty() or not _templates.has(key):
+		return
+	var tpl: Dictionary = _templates[key]
+	var parts: Array[Dictionary] = tpl["parts"]
+	for p_i in range(parts.size()):
+		var part: Dictionary = parts[p_i]
+		var mesh: Mesh = part["mesh"]
+		var local_xf: Transform3D = part["xf"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = xfs.size()
+		for i in range(xfs.size()):
+			mm.set_instance_transform(i, xfs[i] * local_xf)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "%s_%d" % [label, p_i]
+		mmi.multimesh = mm
+		add_child(mmi)
 
 
 func rebuild() -> void:
@@ -31,94 +104,63 @@ func rebuild() -> void:
 	imported_prop_count = 0
 	if roads == null or terrain == null:
 		return
-	var junctions: Array[Dictionary] = roads.get_junctions()
-	for junction in junctions:
-		var point: Vector2 = junction["point"]
-		for side_x in [-1.0, 1.0]:
-			for side_z in [-1.0, 1.0]:
-				var location := Vector3(point.x + side_x * 7.3, 0.0, point.y + side_z * 7.3)
-				location.y = terrain.mesh_height_at(location.x, location.z) + 0.24
-				var filename: String = PLANTER if side_x == side_z else BOLLARD
-				if _library.has(filename) and _add_imported(location, filename):
+
+	var planters: Array[Transform3D] = []
+	var bollards: Array[Transform3D] = []
+	var manholes: Array[Transform3D] = []
+	var drains: Array[Transform3D] = []
+
+	for junction in roads.get_junctions():
+		var pt: Vector2 = junction["point"]
+		var g: float = float(junction["grade"])
+		if _templates.has("manhole"):
+			manholes.append(_normalize_xf(_templates["manhole"], 0.92, Vector3(pt.x, g + 0.125, pt.y), 0.0))
+			imported_prop_count += 1
+			prop_count += 1
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				var loc := Vector3(pt.x + sx * 7.3, 0.0, pt.y + sz * 7.3)
+				loc.y = terrain.mesh_height_at(loc.x, loc.z) + 0.22
+				if sx == sz and _templates.has("planter"):
+					planters.append(_normalize_xf(_templates["planter"], 1.65, loc, 0.0))
 					imported_prop_count += 1
-				else:
-					_add_simple(location, filename == PLANTER)
+				elif _templates.has("bollard"):
+					bollards.append(_normalize_xf(_templates["bollard"], 0.58, loc, 0.0))
+					imported_prop_count += 1
 				prop_count += 1
 
-
-func _add_imported(location: Vector3, filename: String) -> bool:
-	var source: PackedScene = _library[filename]
-	var instance: Node = source.instantiate()
-	if not instance is Node3D:
-		instance.free()
-		return false
-	var model: Node3D = instance as Node3D
-	var holder := Node3D.new()
-	holder.name = "QuaterniusStreetProp"
-	holder.position = location
-	add_child(holder)
-	holder.add_child(model)
-
-	var mesh_nodes: Array[MeshInstance3D] = []
-	if model is MeshInstance3D:
-		mesh_nodes.append(model as MeshInstance3D)
-	for child in model.find_children("*", "MeshInstance3D", true, false):
-		if child is MeshInstance3D:
-			mesh_nodes.append(child as MeshInstance3D)
-
-	var min_v := Vector3(INF, INF, INF)
-	var max_v := Vector3(-INF, -INF, -INF)
-	var has_mesh := false
-	for mesh_node in mesh_nodes:
-		if mesh_node.mesh == null:
+	for p in roads.get_profiles():
+		var a: Vector3 = p["from"]
+		var b: Vector3 = p["to"]
+		var seg := Vector2(b.x - a.x, b.z - a.z)
+		var length: float = seg.length()
+		if length < 14.0:
 			continue
-		var bounds: AABB = mesh_node.get_aabb()
-		var local_transform: Transform3D = model.global_transform.affine_inverse() * mesh_node.global_transform
-		for i in range(8):
-			var corner := bounds.position + Vector3(
-				bounds.size.x * float(i & 1),
-				bounds.size.y * float((i >> 1) & 1),
-				bounds.size.z * float((i >> 2) & 1)
-			)
-			var point: Vector3 = local_transform * corner
-			min_v = min_v.min(point)
-			max_v = max_v.max(point)
-			has_mesh = true
-	var footprint: float = maxf(max_v.x - min_v.x, max_v.z - min_v.z)
-	if not has_mesh or footprint < 0.0001:
-		holder.queue_free()
-		return false
-	var target_width: float = 1.65 if filename == PLANTER else 0.65
-	var scale_factor: float = target_width / footprint
-	model.scale = Vector3.ONE * scale_factor
-	model.position = Vector3(
-		-(min_v.x + max_v.x) * 0.5 * scale_factor,
-		-min_v.y * scale_factor,
-		-(min_v.z + max_v.z) * 0.5 * scale_factor
-	)
-	return true
+		var fwd := Vector3(seg.x / length, 0.0, seg.y / length)
+		var right := Vector3(-fwd.z, 0.0, fwd.x)
+		var yaw: float = atan2(fwd.x, fwd.z)
+		var dist := 12.0
+		var idx := 0
+		while dist < length - 12.0:
+			var t: float = dist / length
+			var y: float = lerpf(float(p["y0"]), float(p["y1"]), t)
+			var mid: Vector3 = a.lerp(b, t)
+			if _templates.has("manhole"):
+				var lane_off: float = 1.9 if idx % 2 == 0 else -1.9
+				manholes.append(_normalize_xf(_templates["manhole"], 0.88, Vector3(mid.x, y + 0.106, mid.z) + right * lane_off, yaw))
+				imported_prop_count += 1
+				prop_count += 1
+			if _templates.has("drain"):
+				for s_dir_raw in [-1.0, 1.0]:
+					var s_dir: float = float(s_dir_raw)
+					var d_pos: Vector3 = Vector3(mid.x, y + 0.095, mid.z) + right * (s_dir * 4.02)
+					drains.append(_normalize_xf(_templates["drain"], 0.72, d_pos, yaw + (0.0 if s_dir > 0.0 else PI)))
+					imported_prop_count += 1
+					prop_count += 1
+			dist += 24.0
+			idx += 1
 
-
-func _add_simple(location: Vector3, planter: bool) -> void:
-	var mesh: Mesh
-	var mat := StandardMaterial3D.new()
-	mat.roughness = 0.84
-	if planter:
-		var box := BoxMesh.new()
-		box.size = Vector3(1.5, 0.65, 1.5)
-		mesh = box
-		mat.albedo_color = Color("#818f7b")
-	else:
-		var cylinder := CylinderMesh.new()
-		cylinder.top_radius = 0.15
-		cylinder.bottom_radius = 0.2
-		cylinder.height = 0.85
-		cylinder.radial_segments = 6
-		mesh = cylinder
-		mat.albedo_color = Color("#687581")
-	var instance := MeshInstance3D.new()
-	instance.name = "StreetFurniture"
-	instance.mesh = mesh
-	instance.material_override = mat
-	instance.position = location + Vector3.UP * (0.325 if planter else 0.425)
-	add_child(instance)
+	_emit_prop_batch("Planters", "planter", planters)
+	_emit_prop_batch("Bollards", "bollard", bollards)
+	_emit_prop_batch("Manholes", "manhole", manholes)
+	_emit_prop_batch("Drains", "drain", drains)

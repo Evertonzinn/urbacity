@@ -75,7 +75,7 @@ func rebuild() -> void:
 		var lot: Dictionary = lots[i]
 		var center2d: Vector2 = lot["center"]
 		var height: float = terrain.mesh_height_at(center2d.x, center2d.y)
-		var home: Node3D = buildings.get_node_or_null("House_%03d" % (i + 1)) as Node3D
+		var home: Node3D = buildings.get_node_or_null(String(lot.get("node_name", "House_%03d" % (i + 1)))) as Node3D
 		var yaw: float = home.rotation.y if home != null else 0.0
 		var basis := Basis(Vector3.UP, yaw)
 		var origin := Vector3(center2d.x, height, center2d.y)

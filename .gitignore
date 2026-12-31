@@ -1,1 +1,26 @@
 /godot/.godot/
+
+# Godot - cache e importacoes regeneraveis
+**/.godot/
+godot/**/*.import
+
+# Exports e builds
+godot/exports/
+godot/builds/
+*.apk
+*.aab
+*.exe
+
+# URBARYS - Assets 3D locais (não versionar)
+/godot/assets/quaternius/
+
+# Godot - caches e importações
+**/.godot/
+*.import
+
+# Builds e exportações
+/godot/exports/
+/godot/builds/
+*.apk
+*.aab
+*.exe

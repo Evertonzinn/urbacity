@@ -1,14 +1,18 @@
 extends StaticBody3D
-## Terreno determinístico: a mesma seed recria o mesmo relevo.
-## Geometria e colisão são construídas uma vez, não a cada frame.
+## Terreno determinístico com shader multi-bioma leve (GL Compatibility).
+## Geometria e colisão continuam sendo reconstruídas apenas ao alterar vias/lotes.
 
 const HALF_SIZE := 120.0
 const GRID_STEP := 3.0
 const SEED := 314159
+const WATER_LEVEL := -1.2
 
 var _noise: FastNoiseLite
 var _road_profiles: Array[Dictionary] = []
 var _lot_profiles: Array[Dictionary] = []
+var _terrain_material: ShaderMaterial
+var _xray_material: StandardMaterial3D
+var _xray_enabled := false
 
 
 func _ready() -> void:
@@ -16,6 +20,12 @@ func _ready() -> void:
 	_noise.seed = SEED
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_noise.frequency = 0.012
+	_terrain_material = _build_terrain_material()
+	_xray_material = StandardMaterial3D.new()
+	_xray_material.albedo_color = Color(0.13, 0.23, 0.30, 0.26)
+	_xray_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_xray_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_xray_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_generate()
 
 
@@ -29,8 +39,17 @@ func height_at(x: float, z: float) -> float:
 	return hills + detail - basin
 
 
-## O asfalto tem um greide independente; o solo sofre corte/aterro ao redor.
-## A geometria continua deterministica. Chamado apenas ao construir vias.
+func get_water_level() -> float:
+	return WATER_LEVEL
+
+
+func set_xray_mode(enabled: bool) -> void:
+	_xray_enabled = enabled
+	var mesh_node: MeshInstance3D = get_node_or_null("Landscape") as MeshInstance3D
+	if mesh_node != null:
+		mesh_node.material_override = _xray_material if enabled else null
+
+
 func set_road_profiles(profiles: Array[Dictionary]) -> void:
 	_road_profiles = profiles.duplicate(true)
 	_generate()
@@ -42,7 +61,14 @@ func set_lot_profiles(profiles: Array[Dictionary]) -> void:
 
 
 func lot_height_at(x: float, z: float) -> float:
-	# Altura antes da prioridade viaria: patamares planos com transicao.
+	return _sample_lot(x, z).x
+
+
+func graded_height_at(x: float, z: float) -> float:
+	return _sample_vertex(x, z).x
+
+
+func _sample_lot(x: float, z: float) -> Vector2:
 	var natural: float = height_at(x, z)
 	var closest_weight: float = 0.0
 	var target: float = natural
@@ -57,11 +83,14 @@ func lot_height_at(x: float, z: float) -> float:
 		if weight > closest_weight:
 			closest_weight = weight
 			target = float(lot["level"])
-	return lerpf(natural, target, closest_weight)
+	return Vector2(lerpf(natural, target, closest_weight), closest_weight)
 
 
-func graded_height_at(x: float, z: float) -> float:
-	var natural: float = lot_height_at(x, z)
+## Retorna (altura_final, mascara_acostamento_via, mascara_gramado_lote).
+func _sample_vertex(x: float, z: float) -> Vector3:
+	var lot_sample: Vector2 = _sample_lot(x, z)
+	var natural: float = lot_sample.x
+	var lot_mask: float = lot_sample.y
 	var closest: float = INF
 	var grade: float = natural
 	var point := Vector2(x, z)
@@ -79,15 +108,13 @@ func graded_height_at(x: float, z: float) -> float:
 			closest = separation
 			grade = lerpf(float(road["y0"]), float(road["y1"]), t)
 	if closest >= 12.5:
-		return natural
-	# 12.5 m de influencia para acostamento/aterro, 6.4 m de plataforma.
+		return Vector3(natural, 0.0, lot_mask)
 	var blend: float = 1.0 - smoothstep(6.4, 12.5, closest)
-	return lerpf(natural, grade - 0.08, blend)
+	var road_mask: float = 1.0 - smoothstep(5.4, 9.6, closest)
+	return Vector3(lerpf(natural, grade - 0.08, blend), road_mask, lot_mask * (1.0 - road_mask * 0.7))
 
 
 func mesh_height_at(x: float, z: float) -> float:
-	# Altura da malha renderizada, interpolada pelos mesmos triângulos do terreno.
-	# Não confundir com height_at(), que usa ruído contínuo entre os vértices.
 	var fx: float = clampf((x + HALF_SIZE) / GRID_STEP, 0.0, (HALF_SIZE * 2.0 / GRID_STEP) - 0.0001)
 	var fz: float = clampf((z + HALF_SIZE) / GRID_STEP, 0.0, (HALF_SIZE * 2.0 / GRID_STEP) - 0.0001)
 	var ix: int = int(floorf(fx))
@@ -105,8 +132,94 @@ func mesh_height_at(x: float, z: float) -> float:
 	return y11 * (tx + tz - 1.0) + y10 * (1.0 - tz) + y01 * (1.0 - tx)
 
 
+func _build_terrain_material() -> ShaderMaterial:
+	var detail_noise := FastNoiseLite.new()
+	detail_noise.seed = SEED + 77
+	detail_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	detail_noise.frequency = 0.06
+	detail_noise.fractal_octaves = 3
+	var img: Image = detail_noise.get_seamless_image(128, 128)
+	img.generate_mipmaps()
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform float water_level = -1.2;
+uniform sampler2D detail_noise : filter_linear_mipmap, repeat_enable;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_norm;
+varying vec2 v_masks;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_norm = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	v_masks = COLOR.rg;
+}
+
+void fragment() {
+	vec3 n = normalize(v_world_norm);
+	float slope = clamp(1.0 - n.y, 0.0, 1.0);
+	float h = v_world_pos.y;
+
+	vec2 p = v_world_pos.xz;
+	float macro = texture(detail_noise, p * 0.017).r;
+	float mid   = texture(detail_noise, p * 0.071 + vec2(0.37, 0.19)).r;
+	float micro = texture(detail_noise, p * 0.31  + vec2(0.11, 0.73)).r;
+	float grain = macro * 0.45 + mid * 0.35 + micro * 0.20;
+
+	vec3 grass_lush = vec3(0.18, 0.33, 0.11);
+	vec3 grass_warm = vec3(0.33, 0.41, 0.18);
+	vec3 lawn_col   = vec3(0.22, 0.38, 0.15);
+	vec3 dirt_col   = vec3(0.38, 0.34, 0.26);
+	vec3 rock_col   = vec3(0.33, 0.34, 0.32);
+	vec3 sand_col   = vec3(0.56, 0.50, 0.36);
+	vec3 mud_col    = vec3(0.18, 0.16, 0.11);
+
+	vec3 albedo = mix(grass_lush, grass_warm, smoothstep(0.32, 0.72, macro * 0.7 + mid * 0.3));
+	albedo *= mix(0.84, 1.15, grain);
+
+	// Altitude mais alta ganha tom ligeiramente mais seco e rochoso
+	float alpine_w = smoothstep(5.5, 11.5, h);
+	albedo = mix(albedo, vec3(0.36, 0.39, 0.25) * mix(0.88, 1.12, mid), alpine_w * 0.55);
+
+	// Gramado cuidado ao redor dos lotes construidos
+	float lot_w = smoothstep(0.12, 0.85, v_masks.g);
+	float stripe = 0.94 + 0.06 * sin(p.x * 0.9 + p.y * 0.9);
+	albedo = mix(albedo, lawn_col * stripe * mix(0.92, 1.07, micro), lot_w * 0.82);
+
+	// Rocha estratificada nas encostas
+	float rock_w = smoothstep(0.16, 0.44, slope + (mid - 0.5) * 0.12);
+	float strata = sin(h * 2.3 + mid * 4.5) * 0.5 + 0.5;
+	albedo = mix(albedo, rock_col * mix(0.76, 1.18, strata), rock_w);
+
+	// Terra/cascalho suave no acostamento das ruas
+	float road_w = smoothstep(0.12, 0.92, v_masks.r);
+	albedo = mix(albedo, dirt_col * mix(0.86, 1.12, micro), road_w * 0.72);
+
+	// Orla arenosa e margem umida do lago
+	float shore_w = 1.0 - smoothstep(water_level - 0.25, water_level + 1.5, h);
+	albedo = mix(albedo, sand_col * mix(0.88, 1.08, mid), shore_w * (1.0 - rock_w * 0.5));
+
+	float wet_w = 1.0 - smoothstep(water_level - 0.9, water_level + 0.35, h);
+	albedo = mix(albedo, mix(albedo * 0.62, mud_col, 0.42), wet_w);
+
+	ALBEDO = albedo;
+	ROUGHNESS = mix(0.93, 0.26, wet_w * 0.88);
+	SPECULAR = mix(0.16, 0.55, wet_w);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("water_level", WATER_LEVEL)
+	mat.set_shader_parameter("detail_noise", tex)
+	return mat
+
+
 func _generate() -> void:
-	# A malha e a colisao devem representar o mesmo terreno apos corte/aterro.
 	for old in get_children():
 		if old is MeshInstance3D or old is CollisionShape3D:
 			remove_child(old)
@@ -118,22 +231,14 @@ func _generate() -> void:
 		for xi in range(cells + 1):
 			var x: float = -HALF_SIZE + xi * GRID_STEP
 			var z: float = -HALF_SIZE + zi * GRID_STEP
-			var h: float = graded_height_at(x, z)
-			var color := Color(0.255, 0.36, 0.19)
-			if h > 7.0:
-				color = Color(0.36, 0.38, 0.27)
-			elif h < -2.2:
-				color = Color(0.47, 0.42, 0.3)
-			elif h > 2.0:
-				color = Color(0.32, 0.42, 0.22)
-			st.set_color(color)
+			var sample: Vector3 = _sample_vertex(x, z)
+			st.set_color(Color(sample.y, sample.z, 0.0, 1.0))
 			st.set_uv(Vector2(x / 25.0, z / 25.0))
-			st.add_vertex(Vector3(x, h, z))
+			st.add_vertex(Vector3(x, sample.x, z))
 
 	for zi in range(cells):
 		for xi in range(cells):
 			var i: int = zi * (cells + 1) + xi
-			# Face frontal orientada para +Y, consistente com as vias.
 			st.add_index(i)
 			st.add_index(i + 1)
 			st.add_index(i + cells + 1)
@@ -143,15 +248,13 @@ func _generate() -> void:
 
 	st.generate_normals()
 	var terrain_mesh: ArrayMesh = st.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.98
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	terrain_mesh.surface_set_material(0, mat)
+	terrain_mesh.surface_set_material(0, _terrain_material)
 
 	var visible_mesh := MeshInstance3D.new()
 	visible_mesh.name = "Landscape"
 	visible_mesh.mesh = terrain_mesh
+	if _xray_enabled and _xray_material != null:
+		visible_mesh.material_override = _xray_material
 	add_child(visible_mesh)
 
 	var collision := CollisionShape3D.new()
