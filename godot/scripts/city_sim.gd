@@ -21,8 +21,13 @@ const ECONOMY_OPERATING_COST_MULTIPLIER := 1.8
 const STARTING_FUNDS := 350000
 const STARTING_MATERIALS := 140
 const BASE_MAT_STORAGE := 250
-const BASE_POWER_SUPPLY := 360
-const BASE_WATER_SUPPLY := 420
+# Concessões provisórias e pagas. Não existe geração gratuita.
+const CONTRACT_POWER_SUPPLY := 230
+const CONTRACT_WATER_SUPPLY := 225
+const CONTRACT_POWER_MONTHLY := 4500
+const CONTRACT_WATER_MONTHLY := 3500
+const POWER_PLANT_OUTPUT := 380
+const WATER_PLANT_OUTPUT := 360
 
 const MAT_BASE_BUY_UNIT := 250
 const MAT_BASE_SELL_UNIT := 210
@@ -39,6 +44,7 @@ const ZONE_COSTS := {
 	"factory": 75000,
 	"materials_depot": 35000,
 	"power_plant": 110000,
+	"water_plant": 85000,
 	"telecom_5g": 95000,
 	"bus_stop": 18000,
 	"police": 90000,
@@ -57,6 +63,7 @@ const ZONE_MATERIAL_COSTS := {
 	"factory": 0,
 	"materials_depot": 0,
 	"power_plant": 22,
+	"water_plant": 16,
 	"telecom_5g": 16,
 	"bus_stop": 5,
 	"police": 18,
@@ -121,9 +128,11 @@ var speed := Speed.NORMAL
 
 var population := 0
 var jobs := 0
-var power_supply := BASE_POWER_SUPPLY
+var power_supply := CONTRACT_POWER_SUPPLY
+var power_contracted := true
 var power_demand := 0
-var water_supply := BASE_WATER_SUPPLY
+var water_supply := CONTRACT_WATER_SUPPLY
+var water_contracted := true
 var water_demand := 0
 var happiness := 84
 var education_pct := 0
@@ -165,6 +174,7 @@ var _service_counts := {
 	"factory": 0,
 	"materials_depot": 0,
 	"power_plant": 0,
+	"water_plant": 0,
 	"telecom_5g": 0,
 	"bus_stop": 0,
 	"police": 0,
@@ -514,8 +524,8 @@ func recalculate() -> void:
 	var res_cap := 0
 	var com_jobs := 0
 	var ind_jobs := 0
-	var p_sup := BASE_POWER_SUPPLY
-	var w_sup := BASE_WATER_SUPPLY
+	var p_sup := 0
+	var w_sup := 0
 	var p_dem := 0
 	var w_dem := 0
 	var mat_cap := BASE_MAT_STORAGE
@@ -550,6 +560,7 @@ func recalculate() -> void:
 		"factory": 0,
 		"materials_depot": 0,
 		"power_plant": 0,
+		"water_plant": 0,
 		"telecom_5g": 0,
 		"bus_stop": 0,
 		"police": 0,
@@ -608,9 +619,8 @@ func recalculate() -> void:
 					cov_park += 1
 					rc_park_bonus += float(tier)
 			"industrial":
+				# Industria leve consome recursos: nao e usina nem abastecimento publico.
 				ind_jobs += 22 * tier
-				p_sup += 120 * tier
-				w_sup += 180 * tier
 				p_dem += 10 * tier
 				w_dem += 10 * tier
 				mat_prod += 6 * tier
@@ -630,9 +640,14 @@ func recalculate() -> void:
 				up_industry += 220 * tier
 			"power_plant":
 				ind_jobs += 16 * tier
-				p_sup += 380 * tier
+				p_sup += POWER_PLANT_OUTPUT * tier
 				w_dem += 24 * tier
 				up_industry += 520 * tier
+			"water_plant":
+				ind_jobs += 12 * tier
+				w_sup += WATER_PLANT_OUTPUT * tier
+				p_dem += 20 * tier
+				up_industry += 780 * tier
 			"telecom_5g":
 				p_dem += 18 * tier
 				up_infra += 260 * tier
@@ -672,6 +687,15 @@ func recalculate() -> void:
 				w_dem += 8 * tier
 				global_park_bonus += 3.5 * float(tier)
 				up_public += 140 * tier
+
+	# Contrato por recurso permanece ate a primeira central operacional.
+	# Durante a obra o contrato segue ativo, evitando interrupcao prematura.
+	power_contracted = int(counts["power_plant"]) == 0
+	water_contracted = int(counts["water_plant"]) == 0
+	if power_contracted:
+		p_sup += CONTRACT_POWER_SUPPLY
+	if water_contracted:
+		w_sup += CONTRACT_WATER_SUPPLY
 
 	materials_cap = mat_cap
 	materials = mini(materials, materials_cap)
@@ -740,7 +764,9 @@ func recalculate() -> void:
 	up_industry = int(roundf(float(up_industry) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	up_infra = int(roundf(float(up_infra) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	up_public = int(roundf(float(up_public) * ECONOMY_OPERATING_COST_MULTIPLIER))
-	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public
+	var up_power_contract: int = CONTRACT_POWER_MONTHLY if power_contracted else 0
+	var up_water_contract: int = CONTRACT_WATER_MONTHLY if water_contracted else 0
+	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract
 
 	_budget_breakdown = {
 		"inc_res": inc_res,
@@ -755,6 +781,8 @@ func recalculate() -> void:
 		"up_industry": up_industry,
 		"up_infra": up_infra,
 		"up_public": up_public,
+		"up_power_contract": up_power_contract,
+		"up_water_contract": up_water_contract,
 	}
 
 	emit_snapshot()
@@ -1052,8 +1080,10 @@ func get_snapshot() -> Dictionary:
 		"jobs": jobs,
 		"power_supply": power_supply,
 		"power_demand": power_demand,
+		"power_contracted": power_contracted,
 		"water_supply": water_supply,
 		"water_demand": water_demand,
+		"water_contracted": water_contracted,
 		"happiness": happiness,
 		"education_pct": education_pct,
 		"health_pct": health_pct,

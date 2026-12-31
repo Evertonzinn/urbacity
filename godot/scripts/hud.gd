@@ -50,6 +50,7 @@ const TOOL_CATEGORY := {
 	"factory": "industry",
 	"materials_depot": "industry",
 	"power_plant": "industry",
+	"water_plant": "industry",
 	"telecom_5g": "industry",
 	"police": "services",
 	"fire_station": "services",
@@ -435,7 +436,9 @@ func _build_budget_panel(root: Control) -> void:
 	for pair in [
 		["up_roads", "Manutenção Vias"],
 		["up_lots", "Infra Base Lotes"],
-		["up_industry", "Fábricas / Depósito / Usina"],
+		["up_industry", "Operação industrial / centrais"],
+		["up_power_contract", "Contrato de energia"],
+		["up_water_contract", "Contrato de água"],
 		["up_infra", "Torre 5G / Ônibus"],
 		["up_public", "Segurança / Ed. / Lazer"],
 	]:
@@ -660,7 +663,7 @@ func _build_bottom_dock(root: Control) -> void:
 	sub_vbox.add_child(zones_page)
 	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 25 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
 	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 40 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
-	_add_tool_card(zones_page, "industrial", "Infra / Serv. [5]", "R$ 45 mil • 16t", "Água, energia e +6t/mês", Color("#f5a623"), 162.0)
+	_add_tool_card(zones_page, "industrial", "Indústria Leve [5]", "R$ 45 mil • 16t", "Consome recursos • +6t/mês", Color("#f5a623"), 162.0)
 	_submenu_pages["zones"] = zones_page
 
 	var industry_page := HBoxContainer.new()
@@ -669,7 +672,8 @@ func _build_bottom_dock(root: Control) -> void:
 	sub_vbox.add_child(industry_page)
 	_add_tool_card(industry_page, "factory", "Fábrica", "R$ 75 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
 	_add_tool_card(industry_page, "materials_depot", "Depósito Mat.", "R$ 35 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
-	_add_tool_card(industry_page, "power_plant", "Central Energia", "R$ 110 mil • 22t", "Gera +380 MW por nível", Color("#ffd447"), 158.0)
+	_add_tool_card(industry_page, "power_plant", "Central Energia • Nv1", "R$ 110 mil • 22t", "380 MW • substitui contrato", Color("#ffd447"), 158.0)
+	_add_tool_card(industry_page, "water_plant", "Estação de Água • Nv1", "R$ 85 mil • 16t", "360 un. • substitui contrato", Color("#64c8ec"), 158.0)
 	_add_tool_card(industry_page, "telecom_5g", "Torre 5G • Nv4", "R$ 95 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
 	_submenu_pages["industry"] = industry_page
 
@@ -1168,11 +1172,19 @@ func update_simulation(snap: Dictionary, time_label: String, high_quality: bool,
 		var mw_d: int = int(snap.get("power_demand", 0))
 		var mw_s: int = int(snap.get("power_supply", 0))
 		_mw_lbl.text = "MW %d/%d" % [mw_d, mw_s]
+		_mw_lbl.tooltip_text = "Energia: %s\nDemanda: %d / Oferta: %d MW" % [
+			"Contrato mensal pago" if bool(snap.get("power_contracted", true)) else "Geração própria",
+			mw_d, mw_s
+		]
 		_mw_lbl.add_theme_color_override("font_color", COL_BAD if mw_d > mw_s else COL_WARN)
 	if _h2o_lbl != null:
 		var h2o_d: int = int(snap.get("water_demand", 0))
 		var h2o_s: int = int(snap.get("water_supply", 0))
 		_h2o_lbl.text = "H2O %d/%d" % [h2o_d, h2o_s]
+		_h2o_lbl.tooltip_text = "Água: %s\nDemanda: %d / Oferta: %d un." % [
+			"Contrato mensal pago" if bool(snap.get("water_contracted", true)) else "Tratamento próprio",
+			h2o_d, h2o_s
+		]
 		_h2o_lbl.add_theme_color_override("font_color", COL_BAD if h2o_d > h2o_s else Color("#8ed6ff"))
 	if _mat_lbl != null:
 		var mat_cur: int = int(snap.get("materials", 0))
@@ -1297,10 +1309,11 @@ func _update_budget_panel(snap: Dictionary) -> void:
 		pct_l.text = "%d%%" % pct
 		cnt_l.text = "x%d" % int(counts.get(z, 0))
 
-	_b_footer_lbl.text = "Fábricas: %d • Depósitos: %d • Usinas: %d • Pref.: %d\nMateriais: %d/%dt (+%dt/mês)" % [
+	_b_footer_lbl.text = "Fábricas: %d • Depósitos: %d • Usinas: %d • ETA: %d\nPref.: %d • Materiais: %d/%dt (+%dt/mês)" % [
 		int(counts.get("factory", 0)),
 		int(counts.get("materials_depot", 0)),
 		int(counts.get("power_plant", 0)),
+		int(counts.get("water_plant", 0)),
 		int(counts.get("city_hall", 0)),
 		int(snap.get("materials", 0)),
 		int(snap.get("materials_cap", 250)),

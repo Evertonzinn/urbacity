@@ -37,6 +37,7 @@ const BUILD_TOOLS := [
 	"factory",
 	"materials_depot",
 	"power_plant",
+	"water_plant",
 	"telecom_5g",
 	"bus_stop",
 	"police",
@@ -1149,7 +1150,9 @@ func _refresh_lot_inspector() -> void:
 			if under_work:
 				lines.append("Conclua a obra para abrir o mercado.")
 		"power_plant":
-			lines.append("Geração: +%d MW de energia" % (380 * tier))
+			lines.append("Geração própria: +%d MW de energia" % (380 * tier))
+		"water_plant":
+			lines.append("Tratamento próprio: +%d unidades de água" % (360 * tier))
 		"telecom_5g":
 			lines.append("Efeito: +30% receita comercial no raio")
 		"bus_stop":
@@ -1166,7 +1169,7 @@ func _refresh_lot_inspector() -> void:
 			lines.append("Efeito: lazer, humor e valorização")
 		"residential", "commercial", "industrial":
 			if z == "industrial":
-				lines.append("Produz energia, água e +%dt mat/mês" % (6 * tier))
+				lines.append("Produz +%dt de materiais/mês; consome energia e água" % (6 * tier))
 			var cov: Dictionary = sim.get_coverage_at(c)
 			var tags: Array[String] = []
 			if bool(cov["telecom_5g"]): tags.append("5G")

@@ -36,6 +36,7 @@ const VALID_ZONES := [
 	"factory",
 	"materials_depot",
 	"power_plant",
+	"water_plant",
 	"telecom_5g",
 	"bus_stop",
 	"police",
@@ -49,10 +50,11 @@ const VALID_ZONES := [
 const ZONE_LABELS := {
 	"residential": "Residencial",
 	"commercial": "Comercial",
-	"industrial": "Infra / Serviços",
+	"industrial": "Indústria Leve",
 	"factory": "Fábrica de Materiais",
 	"materials_depot": "Depósito de Materiais",
 	"power_plant": "Central de Energia",
+	"water_plant": "Estação de Água",
 	"telecom_5g": "Torre Internet 5G",
 	"bus_stop": "Parada de Ônibus",
 	"police": "Delegacia de Polícia",
@@ -301,6 +303,7 @@ func get_target_height(zone: String, tier: int = 1, style: int = 0) -> float:
 		"materials_depot": return 6.2 + float(t - 1) * 1.8
 		"factory": return 7.4 + float(t - 1) * 2.2
 		"power_plant": return 11.2 + float(t - 1) * 2.8
+		"water_plant": return 7.5 + float(t - 1) * 2.2
 		"telecom_5g": return 16.5 + float(t - 1) * 3.8
 		"police": return 6.8 + float(t - 1) * 2.2
 		"fire_station": return 8.8 + float(t - 1) * 2.0
@@ -653,6 +656,26 @@ func _build_power_plant_lot(data: Dictionary, tier: int) -> void:
 	_emit_shadow(data, 10.4, 10.8)
 
 
+func _build_water_plant_lot(data: Dictionary, tier: int) -> void:
+	# Estação de tratamento local: reservatórios, filtros e sala de bombas.
+	var id := Transform3D.IDENTITY
+	_emit_box(data, id, Vector3(9.4, 0.28, 9.8), Vector3(0.0, 0.14, 0.0), Color("#788b8e"))
+	_emit_box(data, id, Vector3(7.5, 3.3 + float(tier - 1), 3.3),
+		Vector3(0.0, 1.95 + float(tier - 1) * 0.5, 2.2), Color("#d2dee1"))
+	_emit_box(data, id, Vector3(8.0, 0.35, 3.5),
+		Vector3(0.0, 3.83 + float(tier - 1), 2.2), Color("#438da5"))
+	var reservoirs := [Vector2(-2.35, -1.85)]
+	if tier >= 2:
+		reservoirs.append(Vector2(2.35, -1.85))
+	if tier >= 3:
+		reservoirs.append(Vector2(0.0, -3.15))
+	for pos in reservoirs:
+		_emit_cyl(data, id, 1.65, 2.35, Vector3(pos.x, 1.36, pos.y), Color("#5c9bb0"))
+		_emit_cyl(data, id, 1.82, 0.24, Vector3(pos.x, 2.64, pos.y), Color("#b0d4db"))
+	_emit_box(data, id, Vector3(1.6, 1.9, 0.18), Vector3(0.0, 1.25, 3.9), Color("#437f94"))
+	_emit_shadow(data, 10.4, 10.8)
+
+
 func _build_telecom_5g_lot(data: Dictionary, tier: int) -> void:
 	var id := Transform3D.IDENTITY
 	var h: float = 15.0 + float(tier - 1) * 3.8
@@ -871,6 +894,9 @@ func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int
 			placed = true
 		"power_plant":
 			_build_power_plant_lot(data, tier)
+			placed = true
+		"water_plant":
+			_build_water_plant_lot(data, tier)
 			placed = true
 		"telecom_5g":
 			_build_telecom_5g_lot(data, tier)
