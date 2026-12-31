@@ -70,12 +70,13 @@ func _generate() -> void:
 	for zi in range(cells):
 		for xi in range(cells):
 			var i: int = zi * (cells + 1) + xi
+			# Face frontal orientada para +Y, consistente com as vias.
 			st.add_index(i)
-			st.add_index(i + cells + 1)
-			st.add_index(i + 1)
 			st.add_index(i + 1)
 			st.add_index(i + cells + 1)
+			st.add_index(i + 1)
 			st.add_index(i + cells + 2)
+			st.add_index(i + cells + 1)
 
 	st.generate_normals()
 	var terrain_mesh: ArrayMesh = st.commit()

@@ -66,9 +66,9 @@ func _strip(from: Vector3, to: Vector3, width: float, lift: float, mat: Material
 			var r0: Vector3 = p0 + side * (u1 * width)
 			var l1: Vector3 = p1 + side * (u0 * width)
 			var r1: Vector3 = p1 + side * (u1 * width)
-			# A orientação anterior produzia normais para BAIXO, causando
-			# as manchas pretas vistas na captura do protótipo M01.
-			for point in [l0, r0, l1, r0, r1, l1]:
+			# Godot 4 usa winding clockwise na face frontal, vista de cima.
+			# Os triângulos anteriores estavam com a face virada para baixo.
+			for point in [l0, l1, r0, r0, l1, r1]:
 				point.y = terrain.mesh_height_at(point.x, point.z) + lift
 				st.set_uv(Vector2(point.x * 0.1, point.z * 0.1))
 				st.add_vertex(point)
