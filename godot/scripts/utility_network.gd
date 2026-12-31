@@ -166,10 +166,10 @@ func _components(kind: String) -> Dictionary:
 	return {"profiles": profiles, "ids": ids, "count": group_count}
 
 
-static func _nearest_component(pos: Vector2, network: Dictionary) -> int:
+static func _nearest_component(pos: Vector2, network: Dictionary, radius: float = SERVICE_RADIUS) -> int:
 	var profiles: Array[Dictionary] = network["profiles"]
 	var ids: Array[int] = network["ids"]
-	var distance := SERVICE_RADIUS
+	var distance := radius
 	var group := -1
 	for i in range(profiles.size()):
 		var d: float = _distance_to_segment(pos, profiles[i])
@@ -189,7 +189,8 @@ static func _starter_component(network: Dictionary) -> int:
 
 
 func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
-		contract_sewer: int, power_output: int, water_output: int, sewer_output: int) -> Dictionary:
+		contract_sewer: int, power_output: int, water_output: int, sewer_output: int,
+		additional_demand: Dictionary = {}) -> Dictionary:
 	var network_power := _components("power")
 	var network_water := _components("water")
 	var network_sewer := _components("sewer")
@@ -200,6 +201,8 @@ func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
 	var total := {"power": 0.0, "water": 0.0, "sewer": 0.0}
 	var source_count := {"power": 0, "water": 0, "sewer": 0}
 	var contracted := {"power": true, "water": true, "sewer": true}
+	var external_groups := {"power": -1, "water": -1, "sewer": -1}
+	var external_supplied := {"power": false, "water": false, "sewer": false}
 
 	for kind in TYPES:
 		var graph: Dictionary = per_kind[kind]
@@ -252,6 +255,19 @@ func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
 			if group >= 0:
 				consumption[kind][group] += amount
 
+	# Grandes empreendimentos também consomem recursos reais das malhas.
+	if not additional_demand.is_empty():
+		var external_center: Vector2 = additional_demand.get("center", Vector2.ZERO)
+		for kind in TYPES:
+			var extra: float = maxf(0.0, float(additional_demand.get(kind, 0.0)))
+			if extra <= 0.0:
+				continue
+			total[kind] += extra
+			var external_group: int = _nearest_component(external_center, per_kind[kind], 85.0)
+			external_groups[kind] = external_group
+			if external_group >= 0:
+				consumption[kind][external_group] += extra
+
 	for kind in TYPES:
 		var net: Dictionary = per_kind[kind]
 		var start_group: int = _starter_component(net)
@@ -261,6 +277,11 @@ func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
 			capacity[kind][start_group] += float(contract_power if kind == "power" else contract_water if kind == "water" else contract_sewer)
 		for component in range(int(net["count"])):
 			served[kind] += minf(float(capacity[kind][component]), float(consumption[kind][component]))
+		var external_id: int = int(external_groups[kind])
+		if external_id >= 0:
+			var available: float = float(capacity[kind].get(external_id, 0.0))
+			var required: float = maxf(float(consumption[kind].get(external_id, 0.0)), 1.0)
+			external_supplied[kind] = available > 0.0 and available >= required * 0.70
 	var fractions := {}
 	var capacities := {}
 	for kind in TYPES:
@@ -270,4 +291,5 @@ func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
 			gross += float(amount)
 		capacities[kind] = int(roundf(gross))
 	return {"fraction": fractions, "capacity": capacities, "contracted": contracted,
-		"plants": source_count, "demand": total, "served": served}
+		"plants": source_count, "demand": total, "served": served,
+		"external_supplied": external_supplied}

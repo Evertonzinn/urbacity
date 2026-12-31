@@ -1,13 +1,13 @@
 extends StaticBody3D
-## Terreno 7x7 em chunks (1.68 x 1.68 km, 49x area) com sistema de areas compraveis,
+## Terreno 9x9 em chunks (2.16 x 2.16 km, 81 setores) e compra territorial,
 ## reconstrucao apenas dos chunks afetados e shader multi-bioma unico (GL Compatibility).
 
 signal tile_purchased(tile: Vector2i)
 
 const TILE_SIZE := 240.0
-const GRID_COUNT := 7
-const GRID_HALF := 3
-const HALF_SIZE := 840.0
+const GRID_COUNT := 9
+const GRID_HALF := 4
+const HALF_SIZE := 1080.0
 const GRID_STEP := 3.0
 const OWNED_STEP := 3.0
 const LOCKED_STEP := 24.0
@@ -24,6 +24,7 @@ var _noise: FastNoiseLite
 var _road_profiles: Array[Dictionary] = []
 var _lot_profiles: Array[Dictionary] = []
 var _owned_tiles: Dictionary = {}
+var _airfield_pads: Array[Dictionary] = []
 var _chunk_nodes: Dictionary = {}
 var _chunks_root: Node3D
 var _trim_root: Node3D
@@ -114,7 +115,7 @@ func _make_overlay_mat(col: Color) -> StandardMaterial3D:
 	return m
 
 
-func height_at(x: float, z: float) -> float:
+func _natural_height_at(x: float, z: float) -> float:
 	var radius: float = Vector2(x, z).length()
 	var slope: float = smoothstep(16.0, 80.0, radius)
 	var hills: float = _noise.get_noise_2d(x, z) * 14.0 * (0.17 + 0.83 * slope)
@@ -138,6 +139,36 @@ func height_at(x: float, z: float) -> float:
 	var ridge: float = _noise.get_noise_2d(x * 0.45 + 410.0, z * 0.45 - 230.0) * 0.5 + 0.5
 	var mountains: float = ring * ring * (14.0 + ridge * 42.0)
 	return base_hills + detail + mountains - basin - extra_basin
+
+
+func height_at(x: float, z: float) -> float:
+	var natural: float = _natural_height_at(x, z)
+	for pad in _airfield_pads:
+		var c: Vector2 = pad["center"]
+		var half_len: float = float(pad.get("length", 600.0)) * 0.5
+		var half_wid: float = float(pad.get("width", 160.0)) * 0.5
+		var dx: float = absf(x - c.x)
+		var dz: float = absf(z - c.y)
+		var outside: float = maxf(dx - half_len, dz - half_wid)
+		if outside >= 35.0:
+			continue
+		var blend: float = 1.0 - smoothstep(0.0, 35.0, maxf(outside, 0.0))
+		return lerpf(natural, float(pad["height"]), blend)
+	return natural
+
+
+func set_airfield_pads(pads: Array[Dictionary]) -> void:
+	# Ajuste local do terreno. O resto da cidade preserva suas alturas.
+	var old_pads: Array[Dictionary] = _airfield_pads.duplicate(true)
+	_airfield_pads = pads.duplicate(true)
+	var dirty := {}
+	for pad in old_pads + _airfield_pads:
+		var c: Vector2 = pad["center"]
+		var half_l: float = float(pad.get("length", 600.0)) * 0.5 + 40.0
+		var half_w: float = float(pad.get("width", 160.0)) * 0.5 + 40.0
+		_mark_dirty_rect(Rect2(c - Vector2(half_l, half_w),
+				Vector2(half_l * 2.0, half_w * 2.0)), dirty)
+	_rebuild_dirty_chunks(dirty)
 
 
 func get_water_level() -> float:

@@ -2,7 +2,7 @@ extends RefCounted
 ## Adaptador do save v2. Evita misturar serializacao com UI/camera em main.gd.
 ## Saves v2 existentes continuam aceitos. Nao salva obras incompletas.
 
-static func build_payload(terrain, roads, houses, sim) -> Dictionary:
+static func build_payload(terrain, roads, houses, sim, large_projects = null) -> Dictionary:
 	var road_data: Array[Dictionary] = []
 	for profile in roads.get_profiles():
 		var from: Vector3 = profile["from"]
@@ -18,7 +18,8 @@ static func build_payload(terrain, roads, houses, sim) -> Dictionary:
 		"owned_tiles": terrain.serialize_owned_tiles(),
 		"roads": road_data,
 		"lots": houses.serialize_lots(),
-		"sim": sim.get_save_state()
+		"sim": sim.get_save_state(),
+		"megaprojects": large_projects.get_save_state() if large_projects != null else {}
 	}
 
 
@@ -36,5 +37,7 @@ static func parse_payload(raw: String) -> Dictionary:
 	if not (data.get("lots", null) is Array):
 		return {}
 	if not (data.get("sim", null) is Dictionary):
+		return {}
+	if data.has("megaprojects") and not (data["megaprojects"] is Dictionary):
 		return {}
 	return data

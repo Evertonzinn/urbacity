@@ -464,6 +464,7 @@ func _build_budget_panel(root: Control) -> void:
 		["inc_5g", "Bônus 5G"],
 		["inc_bus", "Bônus Ônibus"],
 		["inc_park", "Bônus Parques"],
+		["inc_airport", "Aeroporto / Cargas"],
 	]:
 		_b_inc_labels[String(pair[0])] = _make_kv_row(fin_col, String(pair[1]), "R$ 0", COL_TEXT)
 	_b_inc_total = _make_kv_row(fin_col, "Total Receita", "R$ 0", COL_GOOD, true)
@@ -479,6 +480,7 @@ func _build_budget_panel(root: Control) -> void:
 		["up_water_contract", "Contrato de água"],
 		["up_sewer_contract", "Contrato de esgoto"],
 		["up_government", "Políticas públicas"],
+		["up_airport", "Operação aeroportuária"],
 		["up_infra", "Torre 5G / Ônibus"],
 		["up_public", "Segurança / Ed. / Lazer"],
 	]:
@@ -695,6 +697,8 @@ func _build_bottom_dock(root: Control) -> void:
 	sub_vbox.add_child(roads_page)
 	_add_tool_card(roads_page, "road", "Rua Urbana [2]", "R$ 15 mil • 0t", "Snap automático • máx. 5%", Color("#6db7ff"), 186.0)
 	_add_tool_card(roads_page, "bus_stop", "Parada de Ônibus", "R$ 18 mil • 5t", "+12% renda e humor no raio", Color("#3aa8e8"), 180.0)
+	_add_tool_card(roads_page, "regional_airport", "Aeroporto Regional • Nv7", "R$ 900 mil • 90t", "Pista 600 m • +18 concreto, 8 aço", Color("#dbbf7a"), 188.0)
+	_add_tool_card(roads_page, "cargo_terminal", "Terminal de Cargas • Nv8", "R$ 280 mil • 35t", "Depois do aeroporto • 12 concreto e 6 aço", Color("#a3c6bf"), 196.0)
 	_submenu_pages["roads"] = roads_page
 
 	var zones_page := HBoxContainer.new()

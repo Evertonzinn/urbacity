@@ -126,6 +126,7 @@ var buildings
 var roads
 var terrain
 var utility_network
+var large_projects
 
 var funds := STARTING_FUNDS
 var materials := STARTING_MATERIALS
@@ -753,9 +754,15 @@ func recalculate() -> void:
 	# Fornecimento depende de dutos instalados e malhas viarias conectadas.
 	# O contrato abastece somente a malha inicial; novas ruas exigem ramais.
 	if utility_network != null:
+		var airport_demand: Dictionary = large_projects.utility_demand() if large_projects != null else {}
 		var supply: Dictionary = utility_network.evaluate(lots,
 				CONTRACT_POWER_SUPPLY, CONTRACT_WATER_SUPPLY, CONTRACT_SEWER_SUPPLY,
-				POWER_PLANT_OUTPUT, WATER_PLANT_OUTPUT, SEWAGE_PLANT_OUTPUT)
+				POWER_PLANT_OUTPUT, WATER_PLANT_OUTPUT, SEWAGE_PLANT_OUTPUT,
+				airport_demand)
+		p_dem += int(airport_demand.get("power", 0))
+		w_dem += int(airport_demand.get("water", 0))
+		if large_projects != null:
+			large_projects.set_supply_status(supply.get("external_supplied", {}))
 		var capacities: Dictionary = supply["capacity"]
 		var contracts: Dictionary = supply["contracted"]
 		utility_coverage = supply["fraction"]
@@ -822,7 +829,8 @@ func recalculate() -> void:
 	var sanitation_penalty: float = (1.0 - sewer_ok) * 16.0
 	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty - sanitation_penalty + float(government_modifiers["happiness"]))), 12, 100)
 	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
-	jobs = com_jobs + ind_jobs
+	var airport_metrics: Dictionary = large_projects.stats() if large_projects != null else {}
+	jobs = com_jobs + ind_jobs + int(airport_metrics.get("jobs", 0))
 	power_supply = p_sup
 	power_demand = p_dem
 	water_supply = w_sup
@@ -855,7 +863,7 @@ func recalculate() -> void:
 	var inc_5g: int = int(roundf(bonus_5g * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	var inc_bus: int = int(roundf(bonus_bus * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	var inc_park: int = int(roundf(bonus_park * total_mult * ECONOMY_INCOME_MULTIPLIER))
-	monthly_income = int(roundf(float(inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park) * (1.0 + float(government_modifiers["income_pct"]) / 100.0)))
+	monthly_income = int(roundf(float(inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park) * (1.0 + float(government_modifiers["income_pct"]) / 100.0))) + int(airport_metrics.get("income", 0))
 
 	var up_roads: int = road_cnt * 950
 	var up_lots: int = lots.size() * 420
@@ -865,7 +873,7 @@ func recalculate() -> void:
 	var up_power_contract: int = CONTRACT_POWER_MONTHLY if power_contracted else 0
 	var up_water_contract: int = CONTRACT_WATER_MONTHLY if water_contracted else 0
 	var up_sewer_contract: int = CONTRACT_SEWER_MONTHLY if sewer_contracted else 0
-	monthly_upkeep = maxi(0, up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract + up_sewer_contract + int(government_modifiers["upkeep"]))
+	monthly_upkeep = maxi(0, up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract + up_sewer_contract + int(government_modifiers["upkeep"]) + int(airport_metrics.get("upkeep", 0)))
 
 	_budget_breakdown = {
 		"inc_res": inc_res,
@@ -874,6 +882,7 @@ func recalculate() -> void:
 		"inc_5g": inc_5g,
 		"inc_bus": inc_bus,
 		"inc_park": inc_park,
+		"inc_airport": int(airport_metrics.get("income", 0)),
 		"global_mult_pct": int(roundf((global_mult - 1.0) * 100.0)),
 		"up_roads": up_roads,
 		"up_lots": up_lots,
@@ -884,6 +893,7 @@ func recalculate() -> void:
 		"up_water_contract": up_water_contract,
 		"up_sewer_contract": up_sewer_contract,
 		"up_government": int(government_modifiers["upkeep"]),
+		"up_airport": int(airport_metrics.get("upkeep", 0)),
 	}
 
 	emit_snapshot()
@@ -1088,7 +1098,8 @@ func _mission_metrics() -> Dictionary:
 		"education_pct": education_pct, "health_pct": health_pct,
 		"safety_pct": safety_pct, "fire_cov_pct": fire_cov_pct,
 		"roads": int(roads.road_count) if roads != null else 0,
-		"owned_tiles": int(terrain.get_owned_tiles().size()) if terrain != null else 1
+		"owned_tiles": int(terrain.get_owned_tiles().size()) if terrain != null else 1,
+		"regional_airport": 1 if large_projects != null and large_projects.is_operational() else 0
 	}
 	for zone in _service_counts.keys():
 		metrics[String(zone)] = int(_service_counts[zone])
@@ -1265,6 +1276,7 @@ func get_snapshot() -> Dictionary:
 		"upkeep": monthly_upkeep,
 		"budget": _budget_breakdown.duplicate(true),
 		"service_counts": _service_counts.duplicate(true),
+		"airfield": large_projects.stats() if large_projects != null else {},
 		"goods_stock": _goods_stock.duplicate(),
 		"goods_production": _goods_production.duplicate(),
 		"government_choices": _government_choices.duplicate(),

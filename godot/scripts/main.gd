@@ -30,6 +30,7 @@ const MISSION_PANEL_SCRIPT = preload("res://scripts/mission_panel.gd")
 const GOVERNMENT_PANEL_SCRIPT = preload("res://scripts/government_panel.gd")
 const INDUSTRIAL_MARKET_SCRIPT = preload("res://scripts/industrial_market_panel.gd")
 const INDUSTRIAL_GOODS = preload("res://scripts/industrial_goods.gd")
+const LARGE_PROJECTS_SCRIPT = preload("res://scripts/large_projects.gd")
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
@@ -85,6 +86,7 @@ var neighborhood_details
 var traffic
 var underground
 var utility_network
+var large_projects
 var sim
 var hud
 var mission_ui
@@ -96,6 +98,7 @@ var fx_text
 var current_tool := "inspect"
 var _pending_start := Vector3.ZERO
 var _road_pending := false
+var _airport_demolition_confirm_until_msec := 0
 var _xray_active := false
 var _coverage_overlay_mode := ""
 var _selected_tile := Vector2i(999, 999)
@@ -135,6 +138,7 @@ var _lamp_pool_mat: StandardMaterial3D
 var _time_index := 1
 var _high_quality := false
 
+var _airfield_ghost: MeshInstance3D
 var _ghost_lot: MeshInstance3D
 var _ghost_arrow: MeshInstance3D
 var _ghost_road: MeshInstance3D
@@ -178,6 +182,14 @@ func _ready() -> void:
 	houses.roads = roads
 	add_child(houses)
 	houses.load_initial_neighborhood()
+
+	large_projects = LARGE_PROJECTS_SCRIPT.new()
+	large_projects.name = "LargeProjects"
+	large_projects.terrain = terrain
+	large_projects.roads = roads
+	large_projects.houses = houses
+	large_projects.utility_network = utility_network
+	add_child(large_projects)
 
 	neighborhood_details = NEIGHBORHOOD_DETAILS_SCRIPT.new()
 	neighborhood_details.name = "NeighborhoodDetails"
@@ -250,7 +262,10 @@ func _ready() -> void:
 	sim.roads = roads
 	sim.terrain = terrain
 	sim.utility_network = utility_network
+	sim.large_projects = large_projects
+	large_projects.sim = sim
 	add_child(sim)
+	large_projects.state_changed.connect(_on_large_project_changed)
 	sim.stats_changed.connect(_on_sim_updated)
 	sim.milestone_reached.connect(_on_milestone_reached)
 	sim.mission_claimed.connect(_on_mission_claimed)
@@ -287,12 +302,19 @@ func _ready() -> void:
 	_audio_ready = true
 
 
+func _on_large_project_changed() -> void:
+	if sim != null:
+		sim.recalculate()
+
+
 func _process(delta: float) -> void:
 	_update_incident_markers(delta)
 	if _sim_paused or _sim_speed <= 0.0:
 		return
 	var sim_delta: float = delta * _sim_speed
 	_update_active_sites(sim_delta)
+	if large_projects != null and large_projects.advance(sim_delta):
+		_show_toast("GRANDE OBRA CONCLUÍDA", "Confira as conexões e o terminal de cargas.", Color("#f5d47a"))
 
 	_incident_ui_timer += delta
 	if _incident_ui_timer >= 0.5:
@@ -869,6 +891,15 @@ func _create_ghosts() -> void:
 	_ghost_road.visible = false
 	add_child(_ghost_road)
 
+	var air_box := BoxMesh.new()
+	air_box.size = Vector3(LARGE_PROJECTS_SCRIPT.LENGTH, 0.35, LARGE_PROJECTS_SCRIPT.WIDTH)
+	_airfield_ghost = MeshInstance3D.new()
+	_airfield_ghost.name = "AirfieldBlueprint"
+	_airfield_ghost.mesh = air_box
+	_airfield_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_airfield_ghost.visible = false
+	add_child(_airfield_ghost)
+
 	_ghost_radius_mat = StandardMaterial3D.new()
 	_ghost_radius_mat.albedo_texture = _radius_ring_tex
 	_ghost_radius_mat.albedo_color = Color(0.24, 0.90, 0.62, 0.65)
@@ -906,6 +937,8 @@ func _hide_ghosts() -> void:
 		_ghost_lot.visible = false
 	if _ghost_road != null:
 		_ghost_road.visible = false
+	if _airfield_ghost != null:
+		_airfield_ghost.visible = false
 	_hide_radius_preview()
 
 
@@ -919,7 +952,26 @@ func _update_ghost(screen_pos: Vector2) -> void:
 	if absf(raw.x) >= map_limit or absf(raw.z) >= map_limit:
 		_hide_ghosts()
 		return
-	if current_tool in BUILD_TOOLS:
+	if current_tool == "regional_airport":
+		_ghost_lot.visible = false
+		_ghost_road.visible = false
+		_hide_radius_preview()
+		var center := Vector2(raw.x, raw.z)
+		var quick_ok := not large_projects.has_airport() and sim.get_city_level() >= 7 and sim.can_afford(LARGE_PROJECTS_SCRIPT.AIRPORT_COST)
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				quick_ok = quick_ok and terrain.is_world_owned(
+						raw.x + sx * LARGE_PROJECTS_SCRIPT.LENGTH * 0.5,
+						raw.z + sz * LARGE_PROJECTS_SCRIPT.WIDTH * 0.5)
+		_airfield_ghost.visible = true
+		_airfield_ghost.position = Vector3(raw.x, raw.y + 0.6, raw.z)
+		_airfield_ghost.material_override = _ghost_ok_mat if quick_ok else _ghost_bad_mat
+	elif current_tool == "cargo_terminal":
+		_ghost_lot.visible = false
+		_ghost_road.visible = false
+		_airfield_ghost.visible = false
+		_hide_radius_preview()
+	elif current_tool in BUILD_TOOLS:
 		_ghost_road.visible = false
 		var network_ok := true
 		if current_tool in ["power_plant", "water_plant", "sewage_plant"]:
@@ -927,7 +979,7 @@ func _update_ghost(screen_pos: Vector2) -> void:
 			network_ok = utility_network.nearest_installed_distance(kind, Vector2(raw.x, raw.z)) < UTILITY_NETWORK_SCRIPT.SERVICE_RADIUS
 		elif current_tool in ["sawmill", "concrete_plant", "steelworks"]:
 			network_ok = utility_network.nearest_installed_distance("power", Vector2(raw.x, raw.z)) < 45.0 and utility_network.nearest_installed_distance("water", Vector2(raw.x, raw.z)) < 45.0
-		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw) and network_ok and bool(sim.get_build_unlock(current_tool)["ok"])
+		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw) and network_ok and not large_projects.conflicts_lot(Vector2(raw.x, raw.z)) and bool(sim.get_build_unlock(current_tool)["ok"])
 		var afford_ok: bool = sim.can_afford(sim.get_zone_cost(current_tool)) and sim.can_afford_materials(sim.get_material_cost(current_tool))
 		_ghost_lot.visible = true
 		_ghost_lot.position = Vector3(raw.x, raw.y + 0.35, raw.z)
@@ -968,6 +1020,8 @@ func _update_ghost(screen_pos: Vector2) -> void:
 			var seg: Vector3 = snapped - _pending_start
 			var length: float = Vector2(seg.x, seg.z).length()
 			var check: Dictionary = roads.can_build_road(_pending_start, snapped, houses.get_lots())
+			if large_projects.road_conflicts(_pending_start, snapped):
+				check = {"ok": false, "reason": "Não construa vias sobre a área aeroportuária."}
 			var ok: bool = bool(check["ok"])
 			_ghost_road.visible = true
 			_ghost_road.position = (_pending_start + snapped) * 0.5 + Vector3.UP * 0.25
@@ -1021,6 +1075,8 @@ func _toggle_xray() -> void:
 		_incident_root.visible = not _xray_active
 	if _coverage_root != null:
 		_coverage_root.visible = not _xray_active and not _coverage_overlay_mode.is_empty()
+	if large_projects != null:
+		large_projects.visible = not _xray_active
 	for entry in _active_sites:
 		var site: Node3D = entry["site"] as Node3D
 		if site != null and is_instance_valid(site):
@@ -1060,6 +1116,7 @@ func _on_sim_updated(snap: Dictionary) -> void:
 func _on_tool_changed(tool: String) -> void:
 	current_tool = tool
 	_road_pending = false
+	_airport_demolition_confirm_until_msec = 0
 	_inspected_lot_idx = -1
 	_inspected_node_name = ""
 	_hide_ghosts()
@@ -1081,6 +1138,33 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 	var raw: Vector3 = hit.get("position", Vector3.ZERO)
 	var map_limit: float = float(terrain.HALF_SIZE) - 4.0
 	if absf(raw.x) >= map_limit or absf(raw.z) >= map_limit:
+		return
+
+	if current_tool == "regional_airport":
+		var airport_result: Dictionary = large_projects.begin_airport(Vector2(raw.x, raw.z))
+		hud.set_status(String(airport_result.get("reason", "Não foi possível iniciar a obra.")))
+		if bool(airport_result.get("ok", false)):
+			vegetation.clear_segment(
+					Vector3(raw.x - LARGE_PROJECTS_SCRIPT.LENGTH * 0.5, 0.0, raw.z),
+					Vector3(raw.x + LARGE_PROJECTS_SCRIPT.LENGTH * 0.5, 0.0, raw.z),
+					LARGE_PROJECTS_SCRIPT.WIDTH * 0.5 + 5.0)
+			_show_toast("AEROPORTO REGIONAL", "Projeto contratado: pista, pátio e terminal.", Color("#f5d47a"))
+			audio.play("build")
+			_hide_ghosts()
+		else:
+			audio.play("error", 0.02, -3.0)
+		return
+	if current_tool == "cargo_terminal":
+		if not large_projects.contains(Vector2(raw.x, raw.z)):
+			hud.set_status("Clique no aeroporto regional para construir o terminal de cargas.")
+			return
+		var cargo_result: Dictionary = large_projects.begin_cargo()
+		hud.set_status(String(cargo_result.get("reason", "Terminal de cargas indisponível.")))
+		if bool(cargo_result.get("ok", false)):
+			_show_toast("TERMINAL DE CARGAS", "Segunda etapa contratada.", Color("#f1bb78"))
+			audio.play("build")
+		else:
+			audio.play("error", 0.02, -3.0)
 		return
 
 	if current_tool in BUILD_TOOLS:
@@ -1109,6 +1193,9 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 			audio.play("error", 0.02, -3.0)
 		elif roads.is_on_road(raw, 6.0):
 			hud.set_status("Lote muito perto da via ou da calçada.")
+			audio.play("error", 0.02, -3.0)
+		elif large_projects.conflicts_lot(Vector2(raw.x, raw.z)):
+			hud.set_status("A construção não pode ocupar o corredor aeroportuário.")
 			audio.play("error", 0.02, -3.0)
 		elif not sim.can_afford(cost):
 			hud.set_status("Caixa insuficiente (precisa de R$ %d mil)." % int(cost / 1000))
@@ -1157,6 +1244,8 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 			hud.set_status("Rua iniciada — clique no ponto final (snap ativo).")
 		else:
 			var check: Dictionary = roads.can_build_road(_pending_start, snapped, houses.get_lots())
+			if large_projects.road_conflicts(_pending_start, snapped):
+				check = {"ok": false, "reason": "Corredor reservado ao aeroporto"}
 			if not bool(check["ok"]):
 				_road_pending = false
 				hud.set_status("Rua recusada: %s." % String(check["reason"]))
@@ -1186,6 +1275,20 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				_hide_ghosts()
 				_update_status()
 	elif current_tool == "bulldoze":
+		if large_projects.contains(Vector2(raw.x, raw.z)):
+			var now: int = Time.get_ticks_msec()
+			if now > _airport_demolition_confirm_until_msec:
+				_airport_demolition_confirm_until_msec = now + 5000
+				hud.set_status("Confirmar demolição do aeroporto? Clique novamente sobre a pista em até 5 segundos. Reembolso parcial.")
+				return
+			_airport_demolition_confirm_until_msec = 0
+			var demolish_result: Dictionary = large_projects.demolish_airport()
+			if bool(demolish_result.get("ok", false)):
+				_show_toast("AEROPORTO DEMOLIDO", "R$ %d de reembolso parcial" % int(demolish_result["refund"]), Color("#e1b879"))
+				audio.play("demolish")
+				hud.set_status(String(demolish_result["reason"]))
+			return
+		_airport_demolition_confirm_until_msec = 0
 		var lot_index: int = houses.get_lot_at(raw, 7.5)
 		if lot_index >= 0:
 			_on_demolish_requested(lot_index)
@@ -1197,6 +1300,10 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		audio.play("click", 0.04, -4.0)
 		_refresh_tile_inspector()
 	else:
+		if large_projects.contains(Vector2(raw.x, raw.z)):
+			hud.show_tile_inspector("Aeroporto Regional",
+					large_projects.get_description(), "Empreendimento", false)
+			return
 		var idx: int = houses.get_lot_at(raw, 7.5)
 		if idx >= 0:
 			var lot: Dictionary = houses.get_lots()[idx]
@@ -1600,7 +1707,7 @@ func _save_city() -> void:
 		hud.set_status("Conclua as obras antes de salvar. Save v3 de obras sera implementado separadamente.")
 		audio.play("error", 0.02, -3.0)
 		return
-	var payload: Dictionary = SAVE_CODEC.build_payload(terrain, roads, houses, sim)
+	var payload: Dictionary = SAVE_CODEC.build_payload(terrain, roads, houses, sim, large_projects)
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file == null:
 		hud.set_status("Erro ao gravar arquivo de salvamento.")
@@ -1638,6 +1745,14 @@ func _load_city() -> void:
 	terrain.load_owned_tiles(parsed.get("owned_tiles", [[0, 0]]))
 	roads.load_profiles(parsed.get("roads", []))
 	houses.load_serialized_lots(parsed.get("lots", []))
+	var saved_large = parsed.get("megaprojects", {})
+	large_projects.load_state(saved_large if saved_large is Dictionary else {})
+	if large_projects.has_airport():
+		var air_c: Vector2 = large_projects.get_anchor()
+		vegetation.clear_segment(
+				Vector3(air_c.x - LARGE_PROJECTS_SCRIPT.LENGTH * 0.5, 0.0, air_c.y),
+				Vector3(air_c.x + LARGE_PROJECTS_SCRIPT.LENGTH * 0.5, 0.0, air_c.y),
+				LARGE_PROJECTS_SCRIPT.WIDTH * 0.5 + 5.0)
 	for p in roads.get_profiles():
 		vegetation.clear_segment(p["from"], p["to"], 9.0)
 	for lot in houses.get_lots():
@@ -1898,6 +2013,8 @@ func _update_status() -> void:
 			"road": msg = "Rua • clique no início e fim (snap automático, R$ %d mil • 0t)" % int(CITY_SIM_SCRIPT.ROAD_COST / 1000)
 			"bulldoze": msg = "Demolir • clique em prédio ou trecho de via (via: R$ %d mil)" % int(sim.get_road_demolition_cost() / 1000)
 			"expand": msg = "Áreas • clique em um quadrante verde vizinho para comprar"
+			"regional_airport": msg = "Aeroporto regional [Nv7] • 600×160 m • R$ 900 mil • compre todos os setores antes de clicar."
+			"cargo_terminal": msg = "Terminal de cargas [Nv8] • clique sobre seu aeroporto concluído."
 	if UTILITY_TOOLS.has(current_tool):
 		msg = "Rede %s • clique numa rua para instalar por metro (visualize com [U])" % String(UTILITY_TOOLS[current_tool])
 	if _xray_active:

@@ -250,10 +250,10 @@ func _render_future() -> void:
 		_list.add_child(panel)
 		var v := VBoxContainer.new()
 		panel.add_child(v)
-		v.add_child(_label("EM DESENVOLVIMENTO  •  " + String(future["title"]), 15, GOLD))
+		v.add_child(_label(("DISPONÍVEL  •  " if bool(future["implemented"]) else "EM DESENVOLVIMENTO  •  ") + String(future["title"]), 15, GOLD))
 		v.add_child(_label(String(future["detail"]), 12, MUTED))
 		v.add_child(_label("Requisitos atendidos" if bool(future["requirements_met"]) else "Requisitos pendentes", 11, ACCENT if bool(future["requirements_met"]) else MUTED))
-	_list.add_child(_label("Esses itens ainda não são construíveis. O painel apresenta somente a progressão prevista.", 11, MUTED))
+	_list.add_child(_label("O aeroporto regional está em Vias. Avenidas, metrô e aeroporto internacional continuam planejados.", 11, MUTED))
 
 func _claim(mission_id: String) -> void:
 	claim_requested.emit(mission_id)

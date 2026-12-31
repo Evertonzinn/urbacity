@@ -89,8 +89,8 @@ const FUTURE_FEATURES := [
 		"mission": "metro_preparation", "funds": 400000,
 		"detail": "Requer nível 6, Plano do Metrô e R$ 400 mil em caixa."},
 	{"id": "regional_airport", "title": "Aeroporto regional", "min_level": 7,
-		"mission": "metro_preparation", "funds": 900000,
-		"detail": "Projeto futuro: expansão territorial, nível 7, plano de logística e R$ 900 mil."},
+		"mission": "", "funds": 900000,
+		"detail": "Construível em Vias: nível 7, 600 × 160 m em terrenos adquiridos, 90t, 18 concreto e 8 aço."},
 	{"id": "international_airport", "title": "Aeroporto internacional", "min_level": 10,
 		"mission": "metro_preparation", "funds": 3000000,
 		"detail": "Projeto futuro: mapa maior, terminal de cargas, nível 10 e R$ 3 milhões."}
@@ -145,14 +145,15 @@ static func evaluate(metrics: Dictionary, claimed: Array[String]) -> Array[Dicti
 static func future_features(metrics: Dictionary, claimed: Array[String]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for feature in FUTURE_FEATURES:
-		var mission_done: bool = claimed.has(String(feature["mission"]))
+		var mission_id: String = String(feature["mission"])
+		var mission_done: bool = mission_id.is_empty() or claimed.has(mission_id)
 		var level_met: bool = int(metrics.get("city_level", 1)) >= int(feature["min_level"])
 		var cash_met: bool = int(metrics.get("funds", 0)) >= int(feature["funds"])
 		result.append({
 			"id": String(feature["id"]), "title": String(feature["title"]),
 			"detail": String(feature["detail"]),
 			"requirements_met": mission_done and level_met and cash_met,
-			"implemented": false,
+			"implemented": String(feature["id"]) == "regional_airport",
 			"mission_done": mission_done, "level_met": level_met, "cash_met": cash_met
 		})
 	return result
