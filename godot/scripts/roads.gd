@@ -226,11 +226,19 @@ func _append_junction(st: SurfaceTool, point: Vector2, grade: float) -> void:
 
 
 func _commit(st: SurfaceTool, label: String, material: Material) -> void:
-	if st.get_vertex_count() == 0:
+	# SurfaceTool não possui get_vertex_count() no Godot 4.7.
+	# Verificamos os vértices exportados antes de calcular as normais.
+	var arrays: Array = st.commit_to_arrays()
+	if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null:
 		return
-	st.generate_normals()
-	var mesh: ArrayMesh = st.commit()
-	if mesh == null:
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if vertices.is_empty():
+		return
+	var surface := SurfaceTool.new()
+	surface.create_from_arrays(arrays, Mesh.PRIMITIVE_TRIANGLES)
+	surface.generate_normals()
+	var mesh: ArrayMesh = surface.commit()
+	if mesh == null or mesh.get_surface_count() == 0:
 		return
 	mesh.surface_set_material(0, material)
 	var instance := MeshInstance3D.new()
