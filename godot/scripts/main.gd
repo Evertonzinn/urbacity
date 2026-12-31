@@ -136,7 +136,7 @@ func _create_street_lights() -> void:
 		for i in range(11):
 			var x: float = -64.0 + i * 13.0
 			var z: float = side * 7.5
-			var ground: float = terrain.height_at(x, z)
+			var ground: float = terrain.mesh_height_at(x, z)
 			var post := MeshInstance3D.new()
 			post.mesh = pole_mesh
 			post.material_override = pole_mat
@@ -175,10 +175,12 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 			hud.set_status("Rua: toque no ponto final.")
 		else:
 			if roads.build_road(_pending_start, location):
+				# O terreno muda somente depois de confirmar a nova via.
+				houses.realign_to_terrain()
 				_road_pending = false
 				_update_status()
 			else:
-				hud.set_status("Rua muito curta: selecione outro ponto.")
+				hud.set_status("Rua recusada: curta, repetida ou cotas incompatíveis.")
 	else:
 		hud.set_status("Terreno: x %.0f | z %.0f | altitude %.1f m" % [location.x, location.z, location.y])
 

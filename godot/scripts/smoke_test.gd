@@ -59,10 +59,51 @@ func _run_smoke_test() -> void:
 				push_error("M02: face invertida em " + mesh_instance.name + " normal " + str(normal))
 				quit(1)
 				return
+	# Plataforma viaria deve ficar abaixo do asfalto e nao copiar as ondulacoes.
+	var roads_node: Node = world.get_node("RoadNetwork")
+	var terrain_node: Node = world.get_node("WorldTerrain")
+	var profiles: Array[Dictionary] = roads_node.get_profiles()
+	if profiles.size() != 3:
+		push_error("M03: esperado 3 vias iniciais, obtidas " + str(profiles.size()))
+		quit(1)
+		return
+	for profile in profiles:
+		var a: Vector3 = profile["from"]
+		var b: Vector3 = profile["to"]
+		var length: float = Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
+		var slope: float = absf(float(profile["y1"]) - float(profile["y0"])) / length
+		if slope > 0.05001:
+			push_error("M03: rampa longitudinal acima de 5%")
+			quit(1)
+			return
+		var center: Vector3 = a.lerp(b, 0.5)
+		var road_y: float = lerpf(float(profile["y0"]), float(profile["y1"]), 0.5)
+		var ground_y: float = terrain_node.graded_height_at(center.x, center.z)
+		if absf(ground_y - (road_y - 0.08)) > 0.06:
+			push_error("M03: faixa central nao foi nivelada pelo corte/aterro")
+			quit(1)
+			return
+	var road_mesh: MeshInstance3D = roads_node.get_node("RoadSurface")
+	var vertices: PackedVector3Array = road_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	if vertices.size() < 6:
+		push_error("M03: malha do pavimento vazia")
+		quit(1)
+		return
+	for i in range(0, vertices.size(), 6):
+		if i + 5 >= vertices.size():
+			break
+		if absf(vertices[i].y - vertices[i + 2].y) > 0.0001:
+			push_error("M03: faixa transversal da via esta torcida")
+			quit(1)
+			return
+		if absf(vertices[i + 1].y - vertices[i + 5].y) > 0.0001:
+			push_error("M03: faixa transversal da via esta torcida")
+			quit(1)
+			return
 	var asset_probe := "res://assets/quaternius/downtown/Exports/glTF (Godot)/Building_Small_1.gltf"
 	if FileAccess.file_exists(asset_probe) and world.get_node("Neighborhoods").imported_house_count < 1:
 		push_error("M02: glTF presente, mas não importado/instanciado. Verifique o log do Godot.")
 		quit(1)
 		return
-	print("URBARYS M02 SMOKE PASS: M01 íntegro, normais das vias corretas, assets opcionais verificados.")
+	print("URBARYS M03 SMOKE PASS: terreno, casas, vias niveladas, perfis e normais.")
 	quit(0)

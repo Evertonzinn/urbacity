@@ -1,4 +1,4 @@
-# URBARYS — jogo nativo Godot (M01 + M02 parcial)
+# URBARYS — jogo nativo Godot (M01 + M02 + M03 vias)
 
 Godot 4.7.2, uma única base para PC e Android. O projeto Web/Three.js
 continua preservado na raiz do repositório.
@@ -88,6 +88,45 @@ um commit separado; até lá ficam apenas no computador local.
 5. Medir FPS antes/depois, verificando estabilidade por alguns minutos.
 6. O smoke test verifica os nós do M01, a direção das normais das vias e
    a presença de prédios importados quando os glTF estão disponíveis.
+
+## M03 — Greide viário e corte/aterro (30/12/2026)
+
+A versão M02 deformava as pistas porque atribuía a altura do terreno a
+cada vértice do asfalto. As ruas agora têm um **perfil longitudinal de
+projeto**, mantendo **a seção transversal constante**.
+
+- As três vias iniciais usam uma cota comum, com cruzamentos no mesmo nível.
+- Novas vias usam cota dos pontos de conexão ou terreno natural e aceitam
+  no máximo 5% de declividade. Em cruzamentos, o segmento usa a cota da
+  rua existente; conexões com níveis incompatíveis são recusadas.
+- O terreno é remodelado num corredor de 12,5 m ao redor de cada via,
+  com transição suave entre o leito compactado e o relevo natural.
+- Malha de terreno e colisão 3D são regeneradas quando uma rua é criada.
+- Asfalto e calçadas são geometria independente do solo; faixas, guias e
+  juntas são agrupadas por material para reduzir draw calls.
+- Lotes existentes são realinhados verticalmente após obras, mas
+  **ainda não há terraplenagem de cada lote**.
+- Normais, inclinação e planicidade transversal são verificadas no teste.
+- A textura do asfalto é procedural e provisória.
+
+**Limitações do M03:** a tampa dos cruzamentos é adequada apenas ao
+traçado ortogonal inicial; cruzamentos oblíquos, retornos, sobreposições
+colineares, pontes, túneis e conexões avançadas exigem um gerador de
+malha topológica específico. Não há pavimentação realista final nem
+sistema de tráfego. M03 estabelece a geometria necessária para importar
+os módulos do Quaternius de forma dimensionalmente correta.
+
+### Teste
+
+```bash
+cd /mnt/ows-data/urbacity
+~/.local/bin/godot --headless --path godot --script res://scripts/smoke_test.gd
+~/.local/bin/godot --path godot --rendering-method gl_compatibility
+```
+
+Confirme visualmente que a pista não ondula e compare o FPS com
+a medição anterior de 30–32 FPS. O smoke test não substitui homologação
+visual e nem valida performance ou colisões de tráfego.
 
 ## Limitações ainda existentes
 

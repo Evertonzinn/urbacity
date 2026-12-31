@@ -36,7 +36,7 @@ func _ready() -> void:
 	layout.add_child(title)
 
 	var subheading := Label.new()
-	subheading.text = "M01  •  Protótipo nativo PC / Android"
+	subheading.text = "M03  •  Vias niveladas • PC / Android"
 	subheading.add_theme_font_size_override("font_size", 12)
 	subheading.add_theme_color_override("font_color", Color("#98c4d5"))
 	layout.add_child(subheading)

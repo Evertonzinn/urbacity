@@ -7,6 +7,7 @@ const GRID_STEP := 3.0
 const SEED := 314159
 
 var _noise: FastNoiseLite
+var _road_profiles: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -27,6 +28,38 @@ func height_at(x: float, z: float) -> float:
 	return hills + detail - basin
 
 
+## O asfalto tem um greide independente; o solo sofre corte/aterro ao redor.
+## A geometria continua deterministica. Chamado apenas ao construir vias.
+func set_road_profiles(profiles: Array[Dictionary]) -> void:
+	_road_profiles = profiles.duplicate(true)
+	_generate()
+
+
+func graded_height_at(x: float, z: float) -> float:
+	var natural: float = height_at(x, z)
+	var closest: float = INF
+	var grade: float = natural
+	var point := Vector2(x, z)
+	for road in _road_profiles:
+		var a: Vector3 = road["from"]
+		var b: Vector3 = road["to"]
+		var from := Vector2(a.x, a.z)
+		var vector := Vector2(b.x - a.x, b.z - a.z)
+		var squared: float = vector.length_squared()
+		if squared < 0.0001:
+			continue
+		var t: float = clampf((point - from).dot(vector) / squared, 0.0, 1.0)
+		var separation: float = point.distance_to(from + vector * t)
+		if separation < closest:
+			closest = separation
+			grade = lerpf(float(road["y0"]), float(road["y1"]), t)
+	if closest >= 12.5:
+		return natural
+	# 12.5 m de influencia para acostamento/aterro, 6.4 m de plataforma.
+	var blend: float = 1.0 - smoothstep(6.4, 12.5, closest)
+	return lerpf(natural, grade - 0.08, blend)
+
+
 func mesh_height_at(x: float, z: float) -> float:
 	# Altura da malha renderizada, interpolada pelos mesmos triângulos do terreno.
 	# Não confundir com height_at(), que usa ruído contínuo entre os vértices.
@@ -38,16 +71,21 @@ func mesh_height_at(x: float, z: float) -> float:
 	var tz: float = fz - float(iz)
 	var x0: float = -HALF_SIZE + float(ix) * GRID_STEP
 	var z0: float = -HALF_SIZE + float(iz) * GRID_STEP
-	var y00: float = height_at(x0, z0)
-	var y10: float = height_at(x0 + GRID_STEP, z0)
-	var y01: float = height_at(x0, z0 + GRID_STEP)
-	var y11: float = height_at(x0 + GRID_STEP, z0 + GRID_STEP)
+	var y00: float = graded_height_at(x0, z0)
+	var y10: float = graded_height_at(x0 + GRID_STEP, z0)
+	var y01: float = graded_height_at(x0, z0 + GRID_STEP)
+	var y11: float = graded_height_at(x0 + GRID_STEP, z0 + GRID_STEP)
 	if tx + tz <= 1.0:
 		return y00 * (1.0 - tx - tz) + y10 * tx + y01 * tz
 	return y11 * (tx + tz - 1.0) + y10 * (1.0 - tz) + y01 * (1.0 - tx)
 
 
 func _generate() -> void:
+	# A malha e a colisao devem representar o mesmo terreno apos corte/aterro.
+	for old in get_children():
+		if old is MeshInstance3D or old is CollisionShape3D:
+			remove_child(old)
+			old.queue_free()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var cells := int(round(HALF_SIZE * 2.0 / GRID_STEP))
@@ -55,7 +93,7 @@ func _generate() -> void:
 		for xi in range(cells + 1):
 			var x: float = -HALF_SIZE + xi * GRID_STEP
 			var z: float = -HALF_SIZE + zi * GRID_STEP
-			var h: float = height_at(x, z)
+			var h: float = graded_height_at(x, z)
 			var color := Color(0.255, 0.36, 0.19)
 			if h > 7.0:
 				color = Color(0.36, 0.38, 0.27)

@@ -88,7 +88,7 @@ func add_house(location: Vector3, style: int = 0) -> void:
 	var variant := posmod(style, _walls.size())
 	var home := Node3D.new()
 	home.name = "House_%03d" % (house_count + 1)
-	home.position = Vector3(location.x, terrain.height_at(location.x, location.z) + 0.08, location.z)
+	home.position = Vector3(location.x, terrain.mesh_height_at(location.x, location.z) + 0.08, location.z)
 	add_child(home)
 
 	# Apenas uma casa importada a cada quatro lotes durante o benchmark.
@@ -113,6 +113,14 @@ func add_house(location: Vector3, style: int = 0) -> void:
 	_box(home, "FrontStep", Vector3(1.9, 0.18, 1.05), Vector3(0.0, 0.2, 4.05), _trim)
 
 	house_count += 1
+
+
+func realign_to_terrain() -> void:
+	# Somente muda a cota, sem movimentar lotes lateralmente.
+	for child in get_children():
+		if child is Node3D and child.name.begins_with("House_"):
+			var building: Node3D = child
+			building.position.y = terrain.mesh_height_at(building.position.x, building.position.z) + 0.08
 
 
 func load_initial_neighborhood() -> void:

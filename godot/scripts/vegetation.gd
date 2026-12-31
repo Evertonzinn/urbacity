@@ -26,7 +26,7 @@ func _generate_forest() -> void:
 			continue
 		if Vector2(x + 76.0, z - 57.0).length() < 32.0:
 			continue
-		positions.append(Vector3(x, terrain.height_at(x, z), z))
+		positions.append(Vector3(x, terrain.mesh_height_at(x, z), z))
 		heights.append(rng.randf_range(0.78, 1.4))
 	_create_instances("TreeTrunks", _trunk_mesh(), Color("#6d503c"), positions, heights, 0)
 	_create_instances("TreeCrowns", _crown_mesh(), Color("#3e7047"), positions, heights, 1)
