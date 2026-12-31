@@ -95,7 +95,15 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		move.y += 1.0
 	if move.length_squared() > 0.0:
-		pan(move.normalized() * delta * 260.0)
+		move_keyboard(move, delta)
+
+
+func move_keyboard(axis: Vector2, delta: float) -> void:
+	# No teclado, W e A precisam mover o foco para frente e esquerda.
+	# O arraste de mouse/touch utiliza pan() com sentido de 'arrastar o mapa'.
+	if axis.length_squared() <= 0.0 or delta <= 0.0:
+		return
+	pan(-axis.normalized() * delta * 260.0)
 
 
 func pan(motion: Vector2) -> void:

@@ -18,8 +18,10 @@ Não instale novos plugins ou gerenciadores de pacotes para executar.
 
 ## Controles
 
-- PC: mouse esquerdo arrasta o mapa, direito/meio gira, roda aproxima,
-  WASD e setas movem.
+- PC: mouse esquerdo arrasta o mapa, direito/meio gira, roda aproxima;
+  W/↑ avança, S/↓ recua, A/← move à esquerda, D/→ move à direita.
+  Os comandos do teclado seguem a orientação atual da câmera;
+  arrastar com o mouse mantém o sentido de 'puxar o mapa'.
 - Android: um dedo move, pinça aproxima/afasta, botões laterais giram.
 - **Construir rua:** dois cliques/toques delimitam o segmento.
 - **Construir casa:** toque em terreno válido.

@@ -105,5 +105,27 @@ func _run_smoke_test() -> void:
 		push_error("M02: glTF presente, mas não importado/instanciado. Verifique o log do Godot.")
 		quit(1)
 		return
-	print("URBARYS M03 SMOKE PASS: terreno, casas, vias niveladas, perfis e normais.")
+	# Testa as quatro direções relativas à câmera em vários ângulos.
+	# O movimento de mouse/touch permanece independente.
+	var rig: Node = world.get_node("CameraRig")
+	var axes: Array[Vector2] = [
+		Vector2(0.0, -1.0), Vector2(0.0, 1.0),
+		Vector2(-1.0, 0.0), Vector2(1.0, 0.0)
+	]
+	var names := ["W", "S", "A", "D"]
+	for angle in [-0.76, 0.0, 1.2]:
+		var angle_radians: float = float(angle)
+		rig.set("yaw", angle_radians)
+		var back := Vector3(sin(angle_radians), 0.0, cos(angle_radians))
+		var right := Vector3(cos(angle_radians), 0.0, -sin(angle_radians))
+		var expected: Array[Vector3] = [-back, back, -right, right]
+		for i in range(4):
+			rig.set("focus", Vector3.ZERO)
+			rig.call("move_keyboard", axes[i], 0.08)
+			var displacement: Vector3 = rig.get("focus")
+			if displacement.dot(expected[i]) <= 0.01:
+				push_error("M03: direção " + names[i] + " invertida com yaw " + str(angle))
+				quit(1)
+				return
+	print("URBARYS M03 SMOKE PASS: terreno, vias, casas e controles WASD.")
 	quit(0)
