@@ -8,6 +8,22 @@ const GOODS := [
 ]
 const START_STOCK := {"wood": 18, "concrete": 12, "steel": 6}
 const STORAGE_LIMIT := 120
+# Produção de bens especializados por instalação operacional (por mês e tier).
+# Factory legada continua operando para compatibilidade com saves anteriores.
+const FACILITIES := {
+	"sawmill": {"good": "wood", "units": 9, "name": "Serraria", "min_level": 1},
+	"concrete_plant": {"good": "concrete", "units": 7, "name": "Concreteira", "min_level": 2},
+	"steelworks": {"good": "steel", "units": 5, "name": "Siderúrgica", "min_level": 3},
+}
+
+static func facility_output(zone: String, tier: int) -> Dictionary:
+	var spec: Dictionary = FACILITIES.get(zone, {})
+	if spec.is_empty() or tier <= 0:
+		return {}
+	return {String(spec["good"]): int(spec["units"]) * clampi(tier, 1, 3)}
+
+
+
 
 static func lookup(kind: String) -> Dictionary:
 	for good in GOODS:

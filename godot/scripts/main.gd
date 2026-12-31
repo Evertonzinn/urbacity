@@ -29,6 +29,7 @@ const COVERAGE_SCRIPT = preload("res://scripts/coverage_overlay.gd")
 const MISSION_PANEL_SCRIPT = preload("res://scripts/mission_panel.gd")
 const GOVERNMENT_PANEL_SCRIPT = preload("res://scripts/government_panel.gd")
 const INDUSTRIAL_MARKET_SCRIPT = preload("res://scripts/industrial_market_panel.gd")
+const INDUSTRIAL_GOODS = preload("res://scripts/industrial_goods.gd")
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
@@ -40,6 +41,9 @@ const BUILD_TOOLS := [
 	"commercial",
 	"industrial",
 	"factory",
+	"sawmill",
+	"concrete_plant",
+	"steelworks",
 	"materials_depot",
 	"power_plant",
 	"water_plant",
@@ -921,6 +925,8 @@ func _update_ghost(screen_pos: Vector2) -> void:
 		if current_tool in ["power_plant", "water_plant", "sewage_plant"]:
 			var kind := "power" if current_tool == "power_plant" else "water" if current_tool == "water_plant" else "sewer"
 			network_ok = utility_network.nearest_installed_distance(kind, Vector2(raw.x, raw.z)) < UTILITY_NETWORK_SCRIPT.SERVICE_RADIUS
+		elif current_tool in ["sawmill", "concrete_plant", "steelworks"]:
+			network_ok = utility_network.nearest_installed_distance("power", Vector2(raw.x, raw.z)) < 45.0 and utility_network.nearest_installed_distance("water", Vector2(raw.x, raw.z)) < 45.0
 		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw) and network_ok and bool(sim.get_build_unlock(current_tool)["ok"])
 		var afford_ok: bool = sim.can_afford(sim.get_zone_cost(current_tool)) and sim.can_afford_materials(sim.get_material_cost(current_tool))
 		_ghost_lot.visible = true
@@ -1096,6 +1102,11 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				Vector2(raw.x, raw.z)) >= UTILITY_NETWORK_SCRIPT.SERVICE_RADIUS:
 			hud.set_status("Instale a rede correspondente em uma rua próxima antes da central.")
 			audio.play("error", 0.02, -3.0)
+		elif current_tool in ["sawmill", "concrete_plant", "steelworks"] and (
+				utility_network.nearest_installed_distance("power", Vector2(raw.x, raw.z)) >= 45.0 or
+				utility_network.nearest_installed_distance("water", Vector2(raw.x, raw.z)) >= 45.0):
+			hud.set_status("Esta indústria precisa de redes elétrica e de água próximas.")
+			audio.play("error", 0.02, -3.0)
 		elif roads.is_on_road(raw, 6.0):
 			hud.set_status("Lote muito perto da via ou da calçada.")
 			audio.play("error", 0.02, -3.0)
@@ -1229,6 +1240,12 @@ func _refresh_lot_inspector() -> void:
 	match z:
 		"factory":
 			lines.append("Produção: +%dt de materiais/mês" % (22 * tier))
+		"sawmill", "concrete_plant", "steelworks":
+			var spec: Dictionary = INDUSTRIAL_GOODS.FACILITIES.get(z, {})
+			if not spec.is_empty():
+				lines.append("Produção: +%d un. de %s/mês" % [
+					int(spec["units"]) * tier, String(spec["good"])])
+			lines.append("Exige redes de energia e água. Sem abastecimento suficiente, a produção é suspensa.")
 		"materials_depot":
 			lines.append("Armazenagem: +%dt • Estoque: %d/%dt" % [200 * tier, sim.materials, sim.materials_cap])
 			if under_work:

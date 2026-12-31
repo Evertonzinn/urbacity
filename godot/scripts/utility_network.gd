@@ -231,6 +231,9 @@ func evaluate(lots: Array[Dictionary], contract_power: int, contract_water: int,
 			"commercial": demand = {"power": 22.0 * tier, "water": 14.0 * tier, "sewer": 14.0 * tier}
 			"industrial": demand = {"power": 10.0 * tier, "water": 10.0 * tier, "sewer": 10.0 * tier}
 			"factory": demand = {"power": 28.0 * tier, "water": 20.0 * tier, "sewer": 20.0 * tier}
+			"sawmill": demand = {"power": 12.0 * tier, "water": 6.0 * tier, "sewer": 6.0 * tier}
+			"concrete_plant": demand = {"power": 24.0 * tier, "water": 18.0 * tier, "sewer": 18.0 * tier}
+			"steelworks": demand = {"power": 36.0 * tier, "water": 25.0 * tier, "sewer": 25.0 * tier}
 			"materials_depot": demand = {"power": 10.0 * tier, "water": 8.0 * tier, "sewer": 8.0 * tier}
 			"telecom_5g": demand = {"power": 18.0 * tier, "water": 0.0, "sewer": 0.0}
 			"bus_stop": demand = {"power": 4.0 * tier, "water": 0.0, "sewer": 0.0}

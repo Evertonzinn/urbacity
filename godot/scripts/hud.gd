@@ -52,6 +52,9 @@ const TOOL_CATEGORY := {
 	"commercial": "zones",
 	"industrial": "zones",
 	"factory": "industry",
+	"sawmill": "industry",
+	"concrete_plant": "industry",
+	"steelworks": "industry",
 	"materials_depot": "industry",
 	"power_plant": "industry",
 	"water_plant": "industry",
@@ -703,15 +706,24 @@ func _build_bottom_dock(root: Control) -> void:
 	_add_tool_card(zones_page, "industrial", "Indústria Leve [5]", "R$ 39 mil • 16t", "Consome recursos • +6t/mês", Color("#f5a623"), 162.0)
 	_submenu_pages["zones"] = zones_page
 
-	var industry_page := HBoxContainer.new()
+	var industry_page := VBoxContainer.new()
 	industry_page.add_theme_constant_override("separation", 8)
 	industry_page.visible = false
 	sub_vbox.add_child(industry_page)
-	_add_tool_card(industry_page, "factory", "Fábrica", "R$ 75 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
-	_add_tool_card(industry_page, "materials_depot", "Depósito Mat.", "R$ 35 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
-	_add_tool_card(industry_page, "power_plant", "Central Energia • Nv1", "R$ 110 mil • 22t", "380 MW • substitui contrato", Color("#ffd447"), 158.0)
-	_add_tool_card(industry_page, "water_plant", "Estação de Água • Nv1", "R$ 85 mil • 16t", "360 un. • substitui contrato", Color("#64c8ec"), 158.0)
-	_add_tool_card(industry_page, "telecom_5g", "Torre 5G • Nv4", "R$ 95 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
+	var industry_main := HBoxContainer.new()
+	industry_main.add_theme_constant_override("separation", 8)
+	industry_page.add_child(industry_main)
+	_add_tool_card(industry_main, "factory", "Fábrica", "R$ 75 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
+	_add_tool_card(industry_main, "materials_depot", "Depósito Mat.", "R$ 35 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
+	_add_tool_card(industry_main, "power_plant", "Central Energia • Nv1", "R$ 110 mil • 22t", "380 MW • substitui contrato", Color("#ffd447"), 158.0)
+	_add_tool_card(industry_main, "water_plant", "Estação de Água • Nv1", "R$ 85 mil • 16t", "360 un. • substitui contrato", Color("#64c8ec"), 158.0)
+	_add_tool_card(industry_main, "telecom_5g", "Torre 5G • Nv4", "R$ 95 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
+	var industry_special := HBoxContainer.new()
+	industry_special.add_theme_constant_override("separation", 8)
+	industry_page.add_child(industry_special)
+	_add_tool_card(industry_special, "sawmill", "Serraria • Nv1", "R$ 48 mil • 0t", "+9 madeira/mês (nível 1)", Color("#c99d69"), 158.0)
+	_add_tool_card(industry_special, "concrete_plant", "Concreteira • Nv2", "R$ 90 mil • 0t", "+7 concreto/mês (nível 1)", Color("#9ac5ce"), 158.0)
+	_add_tool_card(industry_special, "steelworks", "Siderúrgica • Nv3", "R$ 170 mil • 0t", "+5 aço/mês (nível 1)", Color("#de9677"), 158.0)
 	_submenu_pages["industry"] = industry_page
 
 	var network_page := HBoxContainer.new()

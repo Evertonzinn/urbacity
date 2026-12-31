@@ -47,6 +47,9 @@ const ZONE_COSTS := {
 	"commercial": 34000,
 	"industrial": 39000,
 	"factory": 75000,
+	"sawmill": 48000,
+	"concrete_plant": 90000,
+	"steelworks": 170000,
 	"materials_depot": 35000,
 	"power_plant": 110000,
 	"water_plant": 85000,
@@ -67,6 +70,9 @@ const ZONE_MATERIAL_COSTS := {
 	"commercial": 18,
 	"industrial": 16,
 	"factory": 0,
+	"sawmill": 0,
+	"concrete_plant": 0,
+	"steelworks": 0,
 	"materials_depot": 0,
 	"power_plant": 22,
 	"water_plant": 16,
@@ -91,8 +97,10 @@ const SERVICE_RADII := {
 	"health_center": {"base": 140.0, "per_tier": 40.0},
 }
 
-const CITY_LEVEL_POPULATION := [0, 200, 500, 1000, 1800, 3000]
+const CITY_LEVEL_POPULATION := [0, 200, 500, 1000, 1800, 3000, 4500, 6500, 9000, 12000]
 const SERVICE_UNLOCK_LEVELS := {
+	"concrete_plant": 2,
+	"steelworks": 3,
 	"bus_stop": 2,
 	"police": 2,
 	"fire_station": 3,
@@ -184,6 +192,9 @@ var _service_counts := {
 	"commercial": 0,
 	"industrial": 0,
 	"factory": 0,
+	"sawmill": 0,
+	"concrete_plant": 0,
+	"steelworks": 0,
 	"materials_depot": 0,
 	"power_plant": 0,
 	"water_plant": 0,
@@ -302,7 +313,7 @@ func get_upgrade_cost(zone: String, current_tier: int) -> int:
 
 func get_upgrade_material_cost(zone: String, current_tier: int) -> int:
 	var t: int = maxi(1, current_tier)
-	if zone in ["factory", "materials_depot"]:
+	if zone in ["factory", "materials_depot", "sawmill", "concrete_plant", "steelworks"]:
 		return 0
 	if zone == "bus_stop":
 		return 4 * t
@@ -547,6 +558,7 @@ func recalculate() -> void:
 	var mat_cap := BASE_MAT_STORAGE
 	var mat_prod := 0
 	var factory_tiers: Array[int] = [0, 0, 0]
+	var specialty_output := {"wood": 0, "concrete": 0, "steel": 0}
 	var dep_cnt := 0
 	var dep_max := 0
 	var ch_cnt := 0
@@ -575,6 +587,9 @@ func recalculate() -> void:
 		"commercial": 0,
 		"industrial": 0,
 		"factory": 0,
+		"sawmill": 0,
+		"concrete_plant": 0,
+		"steelworks": 0,
 		"materials_depot": 0,
 		"power_plant": 0,
 		"water_plant": 0,
@@ -649,6 +664,29 @@ func recalculate() -> void:
 				p_dem += 28 * tier
 				w_dem += 20 * tier
 				up_industry += 320 * tier
+			"sawmill", "concrete_plant", "steelworks":
+				var connected: bool = utility_network == null or (
+						utility_network.nearest_installed_distance("power", c) < 45.0 and
+						utility_network.nearest_installed_distance("water", c) < 45.0)
+				if connected:
+					var output: Dictionary = INDUSTRIAL_GOODS.facility_output(z, tier)
+					for good in output.keys():
+						specialty_output[good] = int(specialty_output[good]) + int(output[good])
+				if z == "sawmill":
+					ind_jobs += 14 * tier
+					p_dem += 12 * tier
+					w_dem += 6 * tier
+					up_industry += 270 * tier
+				elif z == "concrete_plant":
+					ind_jobs += 20 * tier
+					p_dem += 24 * tier
+					w_dem += 18 * tier
+					up_industry += 510 * tier
+				else:
+					ind_jobs += 28 * tier
+					p_dem += 36 * tier
+					w_dem += 25 * tier
+					up_industry += 980 * tier
 			"materials_depot":
 				ind_jobs += 10 * tier
 				mat_cap += 200 * tier
@@ -740,10 +778,15 @@ func recalculate() -> void:
 		sewer_demand = w_dem
 		utility_coverage = {"power": 1.0, "water": 1.0, "sewer": 1.0}
 
+	# Sem oferta suficiente, a indústria especializada interrompe produção,
+	# mas a manutenção e o consumo permanecem no orçamento.
+	var production_ok := utility_network == null or (
+			float(utility_coverage["power"]) >= 0.75 and
+			float(utility_coverage["water"]) >= 0.75)
 	_goods_production = {
-		"wood": factory_tiers[0] * 5 + factory_tiers[1] * 7 + factory_tiers[2] * 9,
-		"concrete": factory_tiers[1] * 4 + factory_tiers[2] * 6,
-		"steel": factory_tiers[2] * 3
+		"wood": factory_tiers[0] * 5 + factory_tiers[1] * 7 + factory_tiers[2] * 9 + (int(specialty_output["wood"]) if production_ok else 0),
+		"concrete": factory_tiers[1] * 4 + factory_tiers[2] * 6 + (int(specialty_output["concrete"]) if production_ok else 0),
+		"steel": factory_tiers[2] * 3 + (int(specialty_output["steel"]) if production_ok else 0)
 	}
 	materials_cap = mat_cap
 	materials = mini(materials, materials_cap)

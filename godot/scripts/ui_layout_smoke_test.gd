@@ -35,9 +35,26 @@ func _run() -> void:
 		_fail("Painel de comando não foi adicionado")
 		return
 	var dashboard: Node = hud.get_node("HUDRoot/CityCommandDashboard")
-	if not dashboard.has_node("CityDashboard") or not dashboard.has_node("CityMinimap"):
-		_fail("Cards laterais ou minimapa ausentes")
+	if not dashboard.has_node("CityDashboard") or not dashboard.has_node("CityMinimap") or not dashboard.has_node("CollapseCityPanel"):
+		_fail("Painel lateral, minimapa ou controle de recolhimento ausentes")
 		return
+	if dashboard.is_sidebar_collapsed():
+		_fail("Painel deve iniciar expandido em telas amplas")
+		return
+	dashboard.toggle_sidebar()
+	if not dashboard.is_sidebar_collapsed() or dashboard.get_node("CityDashboard").visible:
+		_fail("Recolher lateral nao oculta o painel")
+		return
+	dashboard.toggle_sidebar()
+	if dashboard.is_sidebar_collapsed():
+		_fail("Expandir lateral nao restaurou seu estado")
+		return
+	var summary: Dictionary = dashboard.get("_stats")
+	for key in ["population", "jobs", "happiness", "income", "upkeep", "net"]:
+		var value_label: Label = summary[key]
+		if value_label.autowrap_mode != TextServer.AUTOWRAP_OFF or value_label.custom_minimum_size.x < 100.0:
+			_fail("Indicador " + key + " ainda quebra os valores verticalmente")
+			return
 	hud.update_simulation(sim.get_snapshot(), "Tarde", false, false)
 	hud.update_mission_preview(sim.get_mission_board())
 	hud.update_city_minimap(roads.get_profiles(), houses.get_lots())
@@ -67,5 +84,5 @@ func _run() -> void:
 	if camera.transform != camera_before:
 		_fail("A interface alterou a transformação da câmera")
 		return
-	print("URBARYS UI LAYOUT PASS: navegação, painéis, minimapa e mundo 3D preservado.")
+	print("URBARYS UI LAYOUT PASS: painel recolhivel, numeros sem quebra, navegacao, minimapa e 3D preservado.")
 	quit(0)

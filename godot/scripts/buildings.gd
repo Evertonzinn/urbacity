@@ -34,6 +34,9 @@ const VALID_ZONES := [
 	"commercial",
 	"industrial",
 	"factory",
+	"sawmill",
+	"concrete_plant",
+	"steelworks",
 	"materials_depot",
 	"power_plant",
 	"water_plant",
@@ -53,6 +56,9 @@ const ZONE_LABELS := {
 	"commercial": "Comercial",
 	"industrial": "Indústria Leve",
 	"factory": "Fábrica de Materiais",
+	"sawmill": "Serraria",
+	"concrete_plant": "Concreteira",
+	"steelworks": "Siderúrgica",
 	"materials_depot": "Depósito de Materiais",
 	"power_plant": "Central de Energia",
 	"water_plant": "Estação de Água",
@@ -304,6 +310,9 @@ func get_target_height(zone: String, tier: int = 1, style: int = 0) -> float:
 		"park": return 4.8 + float(t - 1) * 1.2
 		"materials_depot": return 6.2 + float(t - 1) * 1.8
 		"factory": return 7.4 + float(t - 1) * 2.2
+		"sawmill": return 6.0 + float(t - 1) * 1.2
+		"concrete_plant": return 10.0 + float(t - 1) * 2.0
+		"steelworks": return 14.0 + float(t - 1) * 2.5
 		"power_plant": return 11.2 + float(t - 1) * 2.8
 		"water_plant": return 7.5 + float(t - 1) * 2.2
 		"sewage_plant": return 6.8 + float(t - 1) * 2.1
@@ -583,6 +592,49 @@ func _build_modular_lot(data: Dictionary, style: int, zone: String, tier: int) -
 	if zone == "industrial":
 		_emit_cyl(data, container_xf, 1.45, 3.2, Vector3(-1.3, roof_surface_y + 1.6, 1.0), Color("#4f748d"))
 
+	# Tipologias que mudam com a evolução sem carregar novas cenas.
+	if zone == "residential" and tier >= 2:
+		var family: int = posmod(style, 4)
+		if family == 0:
+			# Apartamentos com sacadas distribuídas pela fachada.
+			for floor_idx in range(2, mini(floors + 1, 7), 2):
+				var floor_y: float = base_y + float(floor_idx) * floor_h - 0.25
+				_emit_box(data, container_xf, Vector3(6.8, 0.22, 1.05),
+						Vector3(0, floor_y, 4.28), Color("#c8d3cb"))
+				_emit_box(data, container_xf, Vector3(6.9, 0.45, 0.12),
+						Vector3(0, floor_y + 0.39, 4.77), Color("#608b98"))
+		elif family == 1:
+			# Torre de fachada envidraçada.
+			for sx in [-3.20, 3.20]:
+				_emit_box(data, container_xf, Vector3(0.52, total_wall_h * 0.82, 0.14),
+						Vector3(float(sx), base_y + total_wall_h * 0.59, 4.10),
+						Color("#5c9bb0"))
+		elif family == 2:
+			# Condomínio com terraço ajardinado.
+			_emit_box(data, container_xf, Vector3(5.8, 0.28, 5.4),
+					Vector3(0, roof_surface_y + 0.38, 0), Color("#5e9369"))
+			for sx in [-2.5, 2.5]:
+				_emit_box(data, container_xf, Vector3(0.75, 1.3, 0.8),
+						Vector3(float(sx), roof_surface_y + 1.0, 2.3),
+						Color("#377453"))
+		else:
+			# Fachada com pilastras claras e marquise frontal.
+			for sx in [-2.75, 2.75]:
+				_emit_box(data, container_xf, Vector3(0.36, total_wall_h * 0.80, 0.32),
+						Vector3(float(sx), base_y + total_wall_h * 0.58, 4.15),
+						Color("#d7d2c1"))
+		if tier == 3:
+			_emit_box(data, container_xf, Vector3(3.6, 0.30, 2.8),
+					Vector3(0, roof_surface_y + 0.65, 0), Color("#a3c3be"))
+	elif zone == "commercial" and tier >= 2:
+		# Escritórios ganham identidade própria conforme a verticalização.
+		var accent := Color("#56a7b6") if posmod(style, 2) == 0 else Color("#d8b76a")
+		_emit_box(data, container_xf, Vector3(6.0, 0.42, 0.35),
+				Vector3(0, base_y + floor_h * 1.25, 4.25), accent)
+		if tier == 3:
+			_emit_box(data, container_xf, Vector3(3.4, 1.1, 3.2),
+					Vector3(0, roof_surface_y + 0.65, 0), accent)
+
 	_emit_shadow(data, 9.8, 9.8)
 	return true
 
@@ -640,6 +692,59 @@ func _build_factory_lot(data: Dictionary, tier: int) -> void:
 	_emit_box(data, id, Vector3(2.1, 0.55, 1.0), Vector3(-0.5, 0.58, 3.0), Color("#b58952"))
 	_emit_beacon(data, id, Vector3(0.45, 0.25, 0.45), Vector3(3.2, 0.55 + 6.2 + float(tier) * 1.0, -3.4), Color("#ffb042"))
 	_emit_shadow(data, 10.2, 10.6)
+
+
+func _build_specialized_industry_lot(data: Dictionary, zone: String, tier: int) -> void:
+	# Tipologias compactas distintas. Todos os detalhes entram no MultiMesh.
+	var xf := Transform3D.IDENTITY
+	_emit_box(data, xf, Vector3(9.4, 0.28, 9.8), Vector3(0, 0.14, 0), Color("#657076"))
+	match zone:
+		"sawmill":
+			_emit_box(data, xf, Vector3(6.6, 3.7 + tier * 0.6, 5.4),
+					Vector3(-0.9, 2.5 + tier * 0.3, -1.5), Color("#b58b60"))
+			_emit_box(data, xf, Vector3(7.1, 0.55, 5.9),
+					Vector3(-0.9, 4.5 + tier * 0.6, -1.5), Color("#4f6d59"))
+			_emit_box(data, xf, Vector3(2.3, 2.2, 0.15),
+					Vector3(-1.2, 1.38, 1.3), Color("#454b47"))
+			for i in range(2 + tier):
+				var x: float = -2.7 + float(i % 3) * 2.15
+				var z: float = 2.2 + float(i / 3) * 0.8
+				_emit_box(data, xf, Vector3(1.8, 0.65, 1.1),
+						Vector3(x, 0.61, z), Color("#c39a68"))
+				_emit_box(data, xf, Vector3(1.8, 0.20, 1.1),
+						Vector3(x, 1.02, z), Color("#ddbd8d"))
+		"concrete_plant":
+			_emit_box(data, xf, Vector3(5.0, 4.1, 5.1),
+					Vector3(-1.8, 2.35, -1.4), Color("#8e9a9f"))
+			_emit_box(data, xf, Vector3(5.2, 0.32, 5.4),
+					Vector3(-1.8, 4.60, -1.4), Color("#456e80"))
+			for i in range(mini(tier + 1, 3)):
+				var x: float = 1.35 + float(i % 2) * 2.25
+				var z: float = -2.5 if i < 2 else 1.8
+				var h: float = 6.5 + float(tier) * 0.8
+				_emit_cyl(data, xf, 0.94, h, Vector3(x, h * 0.5 + 0.22, z), Color("#c2cdd0"))
+				_emit_cyl(data, xf, 1.0, 0.30, Vector3(x, h + 0.23, z), Color("#6c8894"))
+			_emit_box(data, xf, Vector3(4.3, 0.65, 1.0),
+					Vector3(-0.5, 2.35, 2.5), Color("#bda97b"))
+		"steelworks":
+			var h: float = 5.0 + float(tier) * 1.3
+			_emit_box(data, xf, Vector3(7.2, h, 5.2),
+					Vector3(-0.7, h * 0.5 + 0.3, -1.6), Color("#48545e"))
+			_emit_box(data, xf, Vector3(7.5, 0.55, 5.5),
+					Vector3(-0.7, h + 0.55, -1.6), Color("#879399"))
+			for i in range(mini(1 + tier, 3)):
+				var x: float = 2.3 + float(i % 2) * 1.0
+				var z: float = -2.3 + float(i) * 1.7
+				var stack_h: float = 8.0 + float(tier) * 1.9
+				_emit_cyl(data, xf, 0.40, stack_h,
+						Vector3(x, stack_h * 0.5 + 0.3, z), Color("#626d75"))
+				_emit_cyl(data, xf, 0.46, 0.65,
+						Vector3(x, stack_h + 0.08, z), Color("#d36a48"))
+			_emit_box(data, xf, Vector3(2.6, 2.4, 0.25),
+					Vector3(-2.0, 1.58, 1.2), Color("#dd7b45"))
+			_emit_box(data, xf, Vector3(5.0, 0.65, 1.9),
+					Vector3(0.1, 0.65, 2.8), Color("#84939c"))
+	_emit_shadow(data, 10.4, 10.8)
 
 
 func _build_materials_depot_lot(data: Dictionary, tier: int) -> void:
@@ -940,6 +1045,9 @@ func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int
 	match zone:
 		"factory":
 			_build_factory_lot(data, tier)
+			placed = true
+		"sawmill", "concrete_plant", "steelworks":
+			_build_specialized_industry_lot(data, zone, tier)
 			placed = true
 		"materials_depot":
 			_build_materials_depot_lot(data, tier)

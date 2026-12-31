@@ -13,6 +13,8 @@ var _snapshot: Dictionary = {}
 var _board: Array[Dictionary] = []
 var _incidents: Array[Dictionary] = []
 var _frame: PanelContainer
+var _collapse_button: Button
+var _collapsed := false
 var _title: Label
 var _level: Label
 var _progress: ProgressBar
@@ -63,6 +65,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_left()
+	_build_collapse_button()
 	_build_minimap()
 	get_viewport().size_changed.connect(_adjust_layout)
 	_adjust_layout()
@@ -75,7 +78,7 @@ func _build_left() -> void:
 	_frame.anchor_top = 0.0
 	_frame.anchor_bottom = 1.0
 	_frame.offset_left = 10.0
-	_frame.offset_right = 256.0
+	_frame.offset_right = 308.0
 	_frame.offset_top = 59.0
 	_frame.offset_bottom = -103.0
 	_frame.add_theme_stylebox_override("panel", _panel_style(Color("#071823", 0.90), Color("#237f77")))
@@ -151,9 +154,44 @@ func _build_left() -> void:
 		var key := String(entry[0])
 		var caption := _label(line, String(entry[1]), 10, MUTED)
 		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
+		caption.clip_text = true
 		var value := _label(line, "—", 10, Color("#eef6f1"))
+		value.custom_minimum_size = Vector2(112.0, 20.0)
+		value.size_flags_horizontal = Control.SIZE_SHRINK_END
+		value.autowrap_mode = TextServer.AUTOWRAP_OFF
+		value.clip_text = true
+		value.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		value.tooltip_text = String(entry[1])
 		_stats[key] = value
+
+func _build_collapse_button() -> void:
+	_collapse_button = Button.new()
+	_collapse_button.name = "CollapseCityPanel"
+	_collapse_button.text = "◀"
+	_collapse_button.anchor_left = 0.0
+	_collapse_button.anchor_right = 0.0
+	_collapse_button.anchor_top = 0.0
+	_collapse_button.anchor_bottom = 0.0
+	_collapse_button.offset_top = 62.0
+	_collapse_button.offset_bottom = 95.0
+	_collapse_button.focus_mode = Control.FOCUS_NONE
+	_collapse_button.add_theme_stylebox_override("normal",
+			_panel_style(Color("#09302b", 0.98), Color("#5acbab")))
+	_collapse_button.add_theme_color_override("font_color", GOLD)
+	_collapse_button.pressed.connect(toggle_sidebar)
+	add_child(_collapse_button)
+
+
+func toggle_sidebar() -> void:
+	_collapsed = not _collapsed
+	_adjust_layout()
+
+
+func is_sidebar_collapsed() -> bool:
+	return _collapsed
+
 
 func _build_minimap() -> void:
 	# Minimap esquemático do mundo existente, sem câmera secundária nem render extra.
@@ -173,7 +211,17 @@ func _build_minimap() -> void:
 
 func _adjust_layout() -> void:
 	var viewport := get_viewport().get_visible_rect().size
-	_frame.visible = viewport.x >= 1000.0 and viewport.y >= 580.0
+	var has_room := viewport.x >= 1000.0 and viewport.y >= 580.0
+	_frame.visible = has_room and not _collapsed
+	_collapse_button.visible = has_room
+	if _collapsed:
+		_collapse_button.text = "▶ Cidade"
+		_collapse_button.offset_left = 10.0
+		_collapse_button.offset_right = 112.0
+	else:
+		_collapse_button.text = "◀"
+		_collapse_button.offset_left = 275.0
+		_collapse_button.offset_right = 313.0
 	_minimap.visible = viewport.x >= 1330.0 and viewport.y >= 720.0
 
 func update_city(snap: Dictionary) -> void:
@@ -183,7 +231,7 @@ func update_city(snap: Dictionary) -> void:
 	_title.text = "URBARYS • SUA CIDADE"
 	var level := int(snap.get("city_level", 1))
 	_level.text = "Nível %d  •  População %d" % [level, int(snap.get("population", 0))]
-	var thresholds := [0, 200, 500, 1000, 1800, 3000]
+	var thresholds := [0, 200, 500, 1000, 1800, 3000, 4500, 6500, 9000, 12000]
 	if level >= thresholds.size():
 		_progress.value = 100.0
 	else:
