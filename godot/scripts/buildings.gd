@@ -13,6 +13,9 @@ const ASSET_BUILDINGS := [
 var terrain
 var house_count := 0
 var imported_house_count := 0
+var _lots: Array[Dictionary] = []
+const LOT_WIDTH := 10.0
+const LOT_DEPTH := 11.0
 var _asset_models: Array[PackedScene] = []
 var _walls: Array[StandardMaterial3D] = []
 var _roofs: Array[StandardMaterial3D] = []
@@ -82,9 +85,34 @@ func _roof(parent: Node3D, mat: Material) -> void:
 	parent.add_child(roof_instance)
 
 
-func add_house(location: Vector3, style: int = 0) -> void:
+func can_place_house(location: Vector3) -> bool:
+	if absf(location.x) > 107.0 or absf(location.z) > 107.0:
+		return false
+	for lot in _lots:
+		var center: Vector2 = lot["center"]
+		if absf(location.x - center.x) < LOT_WIDTH + 2.0 and absf(location.z - center.y) < LOT_DEPTH + 2.0:
+			return false
+	return true
+
+
+func get_lots() -> Array[Dictionary]:
+	return _lots.duplicate(true)
+
+
+func add_house(location: Vector3, style: int = 0, register_lot: bool = true) -> bool:
 	if terrain == null:
-		return
+		return false
+	if register_lot:
+		if not can_place_house(location):
+			return false
+		_lots.append({
+			"center": Vector2(location.x, location.z),
+			"width": LOT_WIDTH,
+			"depth": LOT_DEPTH,
+			"level": terrain.mesh_height_at(location.x, location.z)
+		})
+		terrain.set_lot_profiles(_lots)
+		realign_to_terrain()
 	var variant := posmod(style, _walls.size())
 	var home := Node3D.new()
 	home.name = "House_%03d" % (house_count + 1)
@@ -98,7 +126,7 @@ func add_house(location: Vector3, style: int = 0) -> void:
 		if _add_imported_model(home, _asset_models[index]):
 			house_count += 1
 			imported_house_count += 1
-			return
+			return true
 
 	_box(home, "Foundation", Vector3(7.0, 0.38, 7.0), Vector3(0, 0.15, 0), _trim)
 	_box(home, "HouseWalls", Vector3(6.6, 4.1, 6.6), Vector3(0, 2.4, 0), _walls[variant])
@@ -113,6 +141,7 @@ func add_house(location: Vector3, style: int = 0) -> void:
 	_box(home, "FrontStep", Vector3(1.9, 0.18, 1.05), Vector3(0.0, 0.2, 4.05), _trim)
 
 	house_count += 1
+	return true
 
 
 func realign_to_terrain() -> void:
@@ -132,8 +161,19 @@ func load_initial_neighborhood() -> void:
 		Vector2(63, -24), Vector2(63, 23),
 		Vector2(-54, 41), Vector2(4, 43)
 	]
+	# Uma unica regeneracao da colisao para os 12 lotes iniciais.
+	# O greide das ruas ja foi gerado antes deste passo.
+	_lots.clear()
+	for point in coordinates:
+		_lots.append({
+			"center": point,
+			"width": LOT_WIDTH,
+			"depth": LOT_DEPTH,
+			"level": terrain.mesh_height_at(point.x, point.y)
+		})
+	terrain.set_lot_profiles(_lots)
 	for i in range(coordinates.size()):
-		add_house(Vector3(coordinates[i].x, 0.0, coordinates[i].y), i)
+		add_house(Vector3(coordinates[i].x, 0.0, coordinates[i].y), i, false)
 
 
 func _load_asset_models() -> void:

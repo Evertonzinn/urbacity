@@ -8,6 +8,7 @@ const SEED := 314159
 
 var _noise: FastNoiseLite
 var _road_profiles: Array[Dictionary] = []
+var _lot_profiles: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -35,8 +36,32 @@ func set_road_profiles(profiles: Array[Dictionary]) -> void:
 	_generate()
 
 
-func graded_height_at(x: float, z: float) -> float:
+func set_lot_profiles(profiles: Array[Dictionary]) -> void:
+	_lot_profiles = profiles.duplicate(true)
+	_generate()
+
+
+func lot_height_at(x: float, z: float) -> float:
+	# Altura antes da prioridade viaria: patamares planos com transicao.
 	var natural: float = height_at(x, z)
+	var closest_weight: float = 0.0
+	var target: float = natural
+	for lot in _lot_profiles:
+		var center: Vector2 = lot["center"]
+		var half_width: float = float(lot["width"]) * 0.5
+		var half_depth: float = float(lot["depth"]) * 0.5
+		var dx: float = maxf(absf(x - center.x) - half_width, 0.0)
+		var dz: float = maxf(absf(z - center.y) - half_depth, 0.0)
+		var outside_distance: float = Vector2(dx, dz).length()
+		var weight: float = 1.0 - smoothstep(0.0, 4.5, outside_distance)
+		if weight > closest_weight:
+			closest_weight = weight
+			target = float(lot["level"])
+	return lerpf(natural, target, closest_weight)
+
+
+func graded_height_at(x: float, z: float) -> float:
+	var natural: float = lot_height_at(x, z)
 	var closest: float = INF
 	var grade: float = natural
 	var point := Vector2(x, z)

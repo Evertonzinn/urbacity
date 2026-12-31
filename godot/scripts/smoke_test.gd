@@ -127,5 +127,51 @@ func _run_smoke_test() -> void:
 				push_error("M03: direção " + names[i] + " invertida com yaw " + str(angle))
 				quit(1)
 				return
-	print("URBARYS M03 SMOKE PASS: terreno, vias, casas e controles WASD.")
+	# M04: faixa de pedestres em todas as aproximacoes do traçado inicial.
+	var crosswalks: int = int(roads_node.get("crosswalk_count"))
+	if crosswalks < 8:
+		push_error("M04: faixas incompletas; esperadas 8, obtidas " + str(crosswalks))
+		quit(1)
+		return
+	var road_paint: MeshInstance3D = roads_node.get_node_or_null("RoadEdgePaint")
+	if road_paint == null or road_paint.mesh == null:
+		push_error("M04: sinalizacao viaria ausente")
+		quit(1)
+		return
+	# M04: cada lote tem area plana independente do relevo.
+	var neighborhood: Node = world.get_node("Neighborhoods")
+	var lots: Array[Dictionary] = neighborhood.get_lots()
+	if lots.size() != 12:
+		push_error("M04: esperado 12 lotes iniciais, obtidos " + str(lots.size()))
+		quit(1)
+		return
+	for lot in lots:
+		var center: Vector2 = lot["center"]
+		var pad_height: float = terrain_node.mesh_height_at(center.x, center.y)
+		if absf(pad_height - float(lot["level"])) > 0.15:
+			push_error("M04: lote sem plataforma nivelada em " + str(center))
+			quit(1)
+			return
+		if neighborhood.can_place_house(Vector3(center.x, 0.0, center.y)):
+			push_error("M04: sobreposicao de construcao nao foi bloqueada")
+			quit(1)
+			return
+	var existing: Vector2 = lots[0]["center"]
+	if not roads_node.intersects_lots(
+			Vector3(existing.x - 8.0, 0.0, existing.y),
+			Vector3(existing.x + 8.0, 0.0, existing.y),
+			lots):
+		push_error("M04: rua atravessando lote nao foi bloqueada")
+		quit(1)
+		return
+	if not roads_node.is_on_road(Vector3(-12.0, 0.0, 0.0)):
+		push_error("M04: detecao de plataforma viaria falhou")
+		quit(1)
+		return
+	var details: Node = world.get_node_or_null("UrbanProps")
+	if details == null or int(details.get("prop_count")) < 8:
+		push_error("M04: mobiliario das esquinas ausente")
+		quit(1)
+		return
+	print("URBARYS M04 SMOKE PASS: WASD, vias, 8 faixas, 12 lotes, bloqueios e mobiliario.")
 	quit(0)

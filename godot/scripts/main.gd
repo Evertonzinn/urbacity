@@ -8,12 +8,14 @@ const ROADS_SCRIPT = preload("res://scripts/roads.gd")
 const BUILDINGS_SCRIPT = preload("res://scripts/buildings.gd")
 const VEGETATION_SCRIPT = preload("res://scripts/vegetation.gd")
 const HUD_SCRIPT = preload("res://scripts/hud.gd")
+const URBAN_PROPS_SCRIPT = preload("res://scripts/urban_props.gd")
 
 var terrain
 var camera_rig
 var roads
 var houses
 var vegetation
+var urban_props
 var hud
 var current_tool := "inspect"
 var _pending_start := Vector3.ZERO
@@ -44,6 +46,12 @@ func _ready() -> void:
 	vegetation.name = "Forests"
 	vegetation.terrain = terrain
 	add_child(vegetation)
+
+	urban_props = URBAN_PROPS_SCRIPT.new()
+	urban_props.name = "UrbanProps"
+	urban_props.terrain = terrain
+	urban_props.roads = roads
+	add_child(urban_props)
 
 	_create_lake()
 	_create_street_lights()
@@ -166,17 +174,24 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		if location.y < -1.0:
 			hud.set_status("Não é possível construir na água.")
 			return
-		houses.add_house(location, houses.house_count)
-		_update_status()
+		if roads.is_on_road(location):
+			hud.set_status("Lote muito perto da via ou da calcada.")
+		elif houses.add_house(location, houses.house_count):
+			_update_status()
+		else:
+			hud.set_status("Lote invalido: fora do mapa ou sobre outra construcao.")
 	elif current_tool == "road":
 		if not _road_pending:
 			_pending_start = location
 			_road_pending = true
 			hud.set_status("Rua: toque no ponto final.")
 		else:
-			if roads.build_road(_pending_start, location):
-				# O terreno muda somente depois de confirmar a nova via.
+			if roads.intersects_lots(_pending_start, location, houses.get_lots()):
+				_road_pending = false
+				hud.set_status("Rua recusada: esta via atravessaria um lote construido.")
+			elif roads.build_road(_pending_start, location):
 				houses.realign_to_terrain()
+				urban_props.rebuild()
 				_road_pending = false
 				_update_status()
 			else:

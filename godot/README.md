@@ -130,6 +130,49 @@ Confirme visualmente que a pista não ondula e compare o FPS com
 a medição anterior de 30–32 FPS. O smoke test não substitui homologação
 visual e nem valida performance ou colisões de tráfego.
 
+## M04 — Cruzamentos e loteamento residencial
+
+Esta etapa adiciona sinais de urbanizacao sem alterar os sistemas de
+economia ou camera:
+
+- **Faixas de pedestres e linhas de parada:** oito travessias no traçado
+  inicial, geradas com o mesmo greide da via e agrupadas na malha de tinta.
+- **Lotes nivelados:** as 12 casas iniciais possuem plataformas de 10 x 11 m,
+  com transicao gradual de 4,5 m ate o relevo natural. Regeneracao inicial
+  em lote para evitar 12 atualizacoes desnecessarias da colisao.
+- **Construcoes futuras:** rejeita casa dentro de lote ja ocupado ou junto
+  de pista/calcada. Rejeita ruas atravessando lotes existentes.
+- **Acabamento:** adiciona mobiliario nos quatro cantos de cada cruzamento,
+  em ate oito posicoes. Quando disponiveis, usa os modelos
+  `Prop_Bollard.gltf` e `Prop_Planter_Single.gltf` do Quaternius, com
+  escala baseada nos limites das malhas; caso contrario, usa primitivas
+  leves. Nao ha importacao automatica do pacote completo.
+- **Testes:** verifica 12 lotes nivelados, 8 travessias iniciais,
+  rejeicao de sobreposicoes e mobiliario renderizavel.
+
+### Atualizar e homologar
+
+```bash
+cd /mnt/ows-data/urbacity
+git status --short
+git pull --ff-only origin main
+~/.local/bin/godot --headless --editor --path godot --import --rendering-method gl_compatibility
+~/.local/bin/godot --headless --path godot --script res://scripts/smoke_test.gd
+~/.local/bin/godot --path godot --rendering-method gl_compatibility
+```
+
+O importador seletivo do M02 ja inclui esses dois props; se os modelos
+ainda nao estiverem no projeto local, execute
+`python3 godot/tools/import_downtown.py --dry-run` e depois
+`python3 godot/tools/import_downtown.py`.
+
+**Limites atuais:** as travessias consideram cruzamentos em nivel,
+principalmente ortogonais. O sistema ainda nao possui topologia viaria
+completa, semaforos funcionais, estacionamento, caminhos de pedestres,
+malha viaria Quaternius validada, lotes com acesso viario formal,
+colisoes de veiculos ou sistema de save. Nao ha garantia de 40 FPS
+ate homologacao na GT 730.
+
 ## Limitações ainda existentes
 
 A implementação é uma fundação jogável, não uma cidade realista com

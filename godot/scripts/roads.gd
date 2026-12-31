@@ -9,6 +9,7 @@ const CONNECT_DISTANCE := 5.8
 
 var terrain
 var road_count := 0
+var crosswalk_count := 0
 var _profiles: Array[Dictionary] = []
 var _junctions: Array[Dictionary] = []
 var _materials: Dictionary = {}
@@ -151,6 +152,39 @@ func build_road(start: Vector3, end: Vector3) -> bool:
 	return true
 
 
+func intersects_lots(start: Vector3, end: Vector3, lots: Array[Dictionary]) -> bool:
+	# Distancia da reta proposta aos centros dos lotes, com folga para a pista.
+	var from := Vector2(start.x, start.z)
+	var delta := Vector2(end.x, end.z) - from
+	var sq: float = delta.length_squared()
+	if sq < 0.01:
+		return true
+	for lot in lots:
+		var center: Vector2 = lot["center"]
+		var t: float = clampf((center - from).dot(delta) / sq, 0.0, 1.0)
+		var gap: float = center.distance_to(from + delta * t)
+		var limit: float = maxf(float(lot["width"]), float(lot["depth"])) * 0.5 + ROAD_WIDTH * 0.5 + 0.6
+		if gap < limit:
+			return true
+	return false
+
+
+func is_on_road(location: Vector3, margin: float = 1.5) -> bool:
+	var point := Vector2(location.x, location.z)
+	for profile in _profiles:
+		var a: Vector3 = profile["from"]
+		var b: Vector3 = profile["to"]
+		var start := Vector2(a.x, a.z)
+		var axis := Vector2(b.x - a.x, b.z - a.z)
+		var len_sq: float = axis.length_squared()
+		if len_sq <= 0.01:
+			continue
+		var t: float = clampf((point - start).dot(axis) / len_sq, 0.0, 1.0)
+		if point.distance_to(start + axis * t) < SIDEWALK_WIDTH * 0.5 + margin:
+			return true
+	return false
+
+
 func get_profiles() -> Array[Dictionary]:
 	return _profiles.duplicate(true)
 
@@ -225,6 +259,44 @@ func _append_junction(st: SurfaceTool, point: Vector2, grade: float) -> void:
 	_append_strip(st, a, b, grade, grade, 11.9, 0.0, 0.107)
 
 
+func _append_crosswalks(st: SurfaceTool, junction: Dictionary) -> void:
+	# Zebras nas quatro aproximacoes, independentes do modulo 3D importado.
+	var center: Vector2 = junction["point"]
+	for profile in _profiles:
+		var a: Vector3 = profile["from"]
+		var b: Vector3 = profile["to"]
+		var start := Vector2(a.x, a.z)
+		var length_axis := Vector2(b.x - a.x, b.z - a.z)
+		var squared: float = length_axis.length_squared()
+		if squared < 1.0:
+			continue
+		var t: float = clampf((center - start).dot(length_axis) / squared, 0.0, 1.0)
+		if center.distance_to(start + length_axis * t) > 1.0:
+			continue
+		var length: float = sqrt(squared)
+		var axis := Vector3(length_axis.x / length, 0.0, length_axis.y / length)
+		var sideways := Vector3(-axis.z, 0.0, axis.x)
+		for sign in [-1.0, 1.0]:
+			var distance_on_road: float = length * t + sign * 7.7
+			if distance_on_road < 3.0 or distance_on_road > length - 3.0:
+				continue
+			var position: Vector3 = a.lerp(b, distance_on_road / length)
+			var level: float = _profile_level(profile, distance_on_road / length)
+			for stripe_index in range(-3, 4):
+				var stripe: Vector3 = position + sideways * (float(stripe_index) * 1.08)
+				_append_strip(st, stripe - axis * 0.95, stripe + axis * 0.95,
+						level, level, 0.66, 0.0, 0.112)
+			# Linha de retencao antes da faixa, fora do miolo do cruzamento.
+			var stop_distance: float = length * t + sign * 12.0
+			if stop_distance > 2.0 and stop_distance < length - 2.0:
+				var stop_center: Vector3 = a.lerp(b, stop_distance / length)
+				var stop_level: float = _profile_level(profile, stop_distance / length)
+				_append_strip(st, stop_center - sideways * 3.75,
+						stop_center + sideways * 3.75,
+						stop_level, stop_level, 0.18, 0.0, 0.112)
+			crosswalk_count += 1
+
+
 func _commit(st: SurfaceTool, label: String, material: Material) -> void:
 	# SurfaceTool não possui get_vertex_count() no Godot 4.7.
 	# Verificamos os vértices exportados antes de calcular as normais.
@@ -248,6 +320,7 @@ func _commit(st: SurfaceTool, label: String, material: Material) -> void:
 
 
 func _rebuild_visuals() -> void:
+	crosswalk_count = 0
 	for child in get_children():
 		if child is MeshInstance3D:
 			remove_child(child)
@@ -312,6 +385,7 @@ func _rebuild_visuals() -> void:
 
 	for junction in _junctions:
 		_append_junction(asphalt, junction["point"], float(junction["grade"]))
+		_append_crosswalks(paint, junction)
 
 	_commit(asphalt, "RoadSurface", _materials["asphalt"])
 	_commit(sidewalk, "RoadSidewalk", _materials["sidewalk"])
