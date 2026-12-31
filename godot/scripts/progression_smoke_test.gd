@@ -37,10 +37,41 @@ func _run() -> void:
 		_fail("Receita passiva inicial continua alta demais")
 		return
 	sim.set("population", 0)
+	if not bool(sim.get_build_unlock("power_plant")["ok"]):
+		_fail("Energia é infraestrutura básica: usina bloqueada no nível 1")
+		return
+	if sim.is_incident_unlocked("fire") or sim.is_incident_unlocked("robbery"):
+		_fail("Cidade nível 1 não deve sofrer ocorrências sem serviços de resposta")
+		return
+	sim._update_incidents(180.0)
+	if not sim.get_active_incidents().is_empty():
+		_fail("Ocorrências aleatórias surgiram no nível 1")
+		return
+	if not sim.trigger_test_incident("fire").is_empty() or not sim.trigger_test_incident("robbery").is_empty():
+		_fail("Geração direta de incidentes ignorou restrição do nível 1")
+		return
 	if bool(sim.get_build_unlock("school")["ok"]):
 		_fail("Escola liberada prematuramente")
 		return
 	sim.set("population", 200)
+	if not sim.is_incident_unlocked("robbery") or sim.is_incident_unlocked("fire"):
+		_fail("Nível 2 só deve permitir assaltos, não incêndios")
+		return
+	if not sim.trigger_test_incident("fire").is_empty():
+		_fail("Incêndio gerado antes do desbloqueio dos bombeiros")
+		return
+	var robbery: Dictionary = sim.trigger_test_incident("robbery")
+	if robbery.is_empty() or String(robbery["type"]) != "robbery":
+		_fail("Assalto não foi permitido no nível 2")
+		return
+	sim.clear_incidents()
+	for trial in range(4):
+		sim._update_incidents(120.0)
+		for active in sim.get_active_incidents():
+			if String(active["type"]) == "fire":
+				_fail("Gerador aleatório criou incêndio com bombeiros bloqueados")
+				return
+		sim.clear_incidents()
 	if not bool(sim.get_build_unlock("school")["ok"]):
 		_fail("Escola não desbloqueou no nível 2")
 		return
@@ -48,6 +79,14 @@ func _run() -> void:
 		_fail("Bombeiros devem exigir nível 3")
 		return
 	sim.set("population", 500)
+	if not sim.is_incident_unlocked("fire"):
+		_fail("Incêndios deveriam ser possíveis a partir do nível 3")
+		return
+	var fire: Dictionary = sim.trigger_test_incident("fire")
+	if fire.is_empty() or String(fire["type"]) != "fire":
+		_fail("Incêndio não foi permitido no nível 3")
+		return
+	sim.clear_incidents()
 	if not bool(sim.get_build_unlock("health_center")["ok"]):
 		_fail("Saúde deveria desbloquear no nível 3")
 		return
@@ -80,5 +119,5 @@ func _run() -> void:
 	if int(sim.get_road_demolition_cost()) <= 0:
 		_fail("Demolição não pode ser gratuita")
 		return
-	print("URBARYS PROGRESSION PASS: níveis, custos, saúde e demolição de rua.")
+	print("URBARYS PROGRESSION PASS: energia Nv1, incidentes Nv2/Nv3, custos, saúde e demolição de rua.")
 	quit(0)

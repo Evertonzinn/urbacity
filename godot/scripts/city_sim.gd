@@ -86,9 +86,12 @@ const SERVICE_UNLOCK_LEVELS := {
 	"health_center": 3,
 	"city_hall": 4,
 	"telecom_5g": 4,
-	"power_plant": 2,
 }
 const UPGRADE_UNLOCK_LEVELS := {2: 3, 3: 5}
+const INCIDENT_RESPONSE_SERVICES := {
+	"robbery": "police",
+	"fire": "fire_station",
+}
 
 const MILESTONES := [
 	{"pop": 200, "title": "Vila Estruturada", "reward": 50000},
@@ -233,6 +236,14 @@ func get_build_unlock(zone: String) -> Dictionary:
 	if current_level >= min_level:
 		return {"ok": true, "reason": ""}
 	return {"ok": false, "reason": "%s desbloqueia no nível urbano %d (atual %d)." % [zone.capitalize().replace("_", " "), min_level, current_level]}
+
+
+func is_incident_unlocked(incident_type: String) -> bool:
+	# Ocorrências só começam quando o serviço correspondente está disponível.
+	var service: String = String(INCIDENT_RESPONSE_SERVICES.get(incident_type, ""))
+	if service.is_empty():
+		return false
+	return bool(get_build_unlock(service)["ok"])
 
 
 func get_upgrade_unlock(zone: String, next_tier: int) -> Dictionary:
@@ -805,7 +816,7 @@ func _update_incidents(sim_delta: float) -> void:
 				recalculate()
 		i -= 1
 
-	if _active_incidents.size() < MAX_ACTIVE_INCIDENTS:
+	if _active_incidents.size() < MAX_ACTIVE_INCIDENTS and (is_incident_unlocked("robbery") or is_incident_unlocked("fire")):
 		_incident_cooldown -= sim_delta
 		if _incident_cooldown <= 0.0:
 			_spawn_random_incident(buildings.get_lots())
@@ -813,6 +824,10 @@ func _update_incidents(sim_delta: float) -> void:
 
 
 func _spawn_random_incident(lots: Array[Dictionary]) -> void:
+	var robbery_unlocked: bool = is_incident_unlocked("robbery")
+	var fire_unlocked: bool = is_incident_unlocked("fire")
+	if not robbery_unlocked and not fire_unlocked:
+		return
 	var candidates: Array[Dictionary] = []
 	for idx in range(lots.size()):
 		var lot: Dictionary = lots[idx]
@@ -831,6 +846,10 @@ func _spawn_random_incident(lots: Array[Dictionary]) -> void:
 	var cov: Dictionary = get_coverage_at(c)
 
 	var inc_type := "robbery" if (z_name == "commercial" or (z_name == "residential" and _rng.randf() < 0.55)) else "fire"
+	if inc_type == "fire" and not fire_unlocked:
+		inc_type = "robbery"
+	elif inc_type == "robbery" and not robbery_unlocked:
+		inc_type = "fire"
 	var covered: bool = bool(cov["police"]) if inc_type == "robbery" else bool(cov["fire_station"])
 
 	var inc := _build_incident_dict(inc_type, int(pick["idx"]), node_name, c, covered)
@@ -876,6 +895,8 @@ func trigger_test_incident(inc_type: String = "") -> Dictionary:
 	var lot: Dictionary = lots[picked_idx]
 	var c: Vector2 = lot["center"]
 	var t: String = inc_type if inc_type in ["fire", "robbery"] else "fire"
+	if not is_incident_unlocked(t):
+		return {}
 	var cov: Dictionary = get_coverage_at(c)
 	var covered: bool = bool(cov["fire_station"]) if t == "fire" else bool(cov["police"])
 	var inc := _build_incident_dict(t, picked_idx, String(lot["node_name"]), c, covered)
