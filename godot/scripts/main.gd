@@ -25,6 +25,7 @@ const SAVE_PATH := "user://urbarys_save.json"
 const SAVE_CODEC = preload("res://scripts/city_save_codec.gd")
 const TOAST_SCRIPT = preload("res://scripts/toast_overlay.gd")
 const COVERAGE_SCRIPT = preload("res://scripts/coverage_overlay.gd")
+const MISSION_PANEL_SCRIPT = preload("res://scripts/mission_panel.gd")
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
@@ -74,6 +75,7 @@ var traffic
 var underground
 var sim
 var hud
+var mission_ui
 var audio
 var fx_text
 
@@ -204,13 +206,20 @@ func _ready() -> void:
 	hud.name = "GameHUD"
 	add_child(hud)
 
+	mission_ui = MISSION_PANEL_SCRIPT.new()
+	mission_ui.name = "MissionPanel"
+	add_child(mission_ui)
+	mission_ui.claim_requested.connect(_on_mission_claim_requested)
+
 	sim = CITY_SIM_SCRIPT.new()
 	sim.name = "CitySim"
 	sim.buildings = houses
 	sim.roads = roads
+	sim.terrain = terrain
 	add_child(sim)
 	sim.stats_changed.connect(_on_sim_updated)
 	sim.milestone_reached.connect(_on_milestone_reached)
+	sim.mission_claimed.connect(_on_mission_claimed)
 	sim.incident_started.connect(_on_incident_started)
 	sim.incident_resolved.connect(_on_incident_resolved)
 	sim.materials_changed.connect(_on_materials_changed)
@@ -305,6 +314,22 @@ func _toggle_mute() -> void:
 	_audio_muted = audio.toggle_mute()
 	sim.emit_snapshot()
 	hud.set_status("Áudio mutado [M]." if _audio_muted else "Áudio ativado [M].")
+
+
+func _on_mission_claim_requested(mission_id: String) -> void:
+	var result: Dictionary = sim.claim_mission(mission_id)
+	if not bool(result.get("ok", false)):
+		hud.set_status(String(result.get("reason", "Não foi possível resgatar a missão.")))
+		if _audio_ready:
+			audio.play("error", 0.02, -3.0)
+
+
+func _on_mission_claimed(mission: Dictionary) -> void:
+	var reward: int = int(mission.get("reward", 0))
+	_show_toast("MISSÃO CONCLUÍDA", "%s • +R$ %d mil" % [String(mission["title"]), int(reward / 1000)], Color("#71df9d"))
+	hud.set_status("Missão %s concluída: +R$ %d mil." % [String(mission["title"]), int(reward / 1000)])
+	if _audio_ready:
+		audio.play("milestone", 0.0)
 
 
 func _on_milestone_reached(title: String, reward: int) -> void:
@@ -951,6 +976,8 @@ func _on_sim_updated(snap: Dictionary) -> void:
 			_sim_speed = float(sv)
 	if hud != null:
 		hud.update_simulation(snap, String(TIME_PRESETS[_time_index]["name"]), _high_quality, _xray_active, _audio_muted)
+	if mission_ui != null and sim != null:
+		mission_ui.update_board(sim.get_mission_board(), sim.get_future_plans())
 
 
 func _on_tool_changed(tool: String) -> void:

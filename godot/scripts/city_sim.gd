@@ -9,6 +9,7 @@ signal milestone_reached(title: String, reward: int)
 signal incident_started(incident: Dictionary)
 signal incident_resolved(incident: Dictionary, outcome: String, message: String)
 signal materials_changed(stock: int, capacity: int)
+signal mission_claimed(mission: Dictionary)
 
 enum Speed { PAUSE = 0, NORMAL = 1, FAST = 2, ULTRA = 3 }
 
@@ -26,6 +27,7 @@ const BASE_WATER_SUPPLY := 420
 const MAT_BASE_BUY_UNIT := 250
 const MAT_BASE_SELL_UNIT := 210
 const MARKET_RULES = preload("res://scripts/material_market.gd")
+const MISSION_CATALOG = preload("res://scripts/mission_catalog.gd")
 
 const MAX_ACTIVE_INCIDENTS := 2
 const FIRST_INCIDENT_DELAY := 28.0
@@ -97,6 +99,7 @@ const MILESTONES := [
 
 var buildings
 var roads
+var terrain
 
 var funds := STARTING_FUNDS
 var materials := STARTING_MATERIALS
@@ -153,6 +156,9 @@ var _budget_breakdown := {
 }
 
 var _service_counts := {
+	"residential": 0,
+	"commercial": 0,
+	"industrial": 0,
 	"factory": 0,
 	"materials_depot": 0,
 	"power_plant": 0,
@@ -172,6 +178,7 @@ var _incident_penalty := 0.0
 var _next_incident_id := 1
 var _active_incidents: Array[Dictionary] = []
 var _reached_milestones: Array[int] = []
+var _claimed_missions: Array[String] = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -526,6 +533,9 @@ func recalculate() -> void:
 	var rc_park_bonus := 0.0
 
 	var counts := {
+		"residential": 0,
+		"commercial": 0,
+		"industrial": 0,
 		"factory": 0,
 		"materials_depot": 0,
 		"power_plant": 0,
@@ -916,6 +926,47 @@ func clear_incidents() -> void:
 	_incident_cooldown = FIRST_INCIDENT_DELAY
 
 
+func _mission_metrics() -> Dictionary:
+	var metrics := {
+		"population": population, "city_level": get_city_level(),
+		"jobs": jobs, "happiness": happiness,
+		"funds": funds, "net": monthly_income - monthly_upkeep,
+		"education_pct": education_pct, "health_pct": health_pct,
+		"safety_pct": safety_pct, "fire_cov_pct": fire_cov_pct,
+		"roads": int(roads.road_count) if roads != null else 0,
+		"owned_tiles": int(terrain.get_owned_tiles().size()) if terrain != null else 1
+	}
+	for zone in _service_counts.keys():
+		metrics[String(zone)] = int(_service_counts[zone])
+	return metrics
+
+
+func get_mission_board() -> Array[Dictionary]:
+	return MISSION_CATALOG.evaluate(_mission_metrics(), _claimed_missions)
+
+
+func get_future_plans() -> Array[Dictionary]:
+	return MISSION_CATALOG.future_features(_mission_metrics(), _claimed_missions)
+
+
+func claim_mission(mission_id: String) -> Dictionary:
+	if _claimed_missions.has(mission_id):
+		return {"ok": false, "reason": "Recompensa já resgatada."}
+	for mission in get_mission_board():
+		if String(mission["id"]) != mission_id:
+			continue
+		if String(mission["state"]) != "ready":
+			return {"ok": false, "reason": "Missão ainda não concluída ou bloqueada."}
+		# O ID e a recompensa são definidos no catálogo, nunca na interface.
+		_claimed_missions.append(mission_id)
+		var reward: int = int(mission["reward"])
+		funds += reward
+		emit_snapshot()
+		mission_claimed.emit(mission.duplicate(true))
+		return {"ok": true, "reward": reward, "title": String(mission["title"])}
+	return {"ok": false, "reason": "Missão inexistente."}
+
+
 func get_save_state() -> Dictionary:
 	return {
 		"funds": funds,
@@ -924,6 +975,7 @@ func get_save_state() -> Dictionary:
 		"year": year,
 		"tax_rate": tax_rate,
 		"reached_milestones": _reached_milestones.duplicate(),
+		"claimed_missions": _claimed_missions.duplicate(),
 	}
 
 
@@ -938,6 +990,13 @@ func apply_save_state(data: Dictionary) -> void:
 	if saved_ms is Array:
 		for item in saved_ms:
 			_reached_milestones.append(int(item))
+	_claimed_missions.clear()
+	var saved_claims = data.get("claimed_missions", [])
+	if saved_claims is Array:
+		for raw_id in saved_claims:
+			var mission_id: String = String(raw_id)
+			if MISSION_CATALOG.is_known_mission(mission_id) and not _claimed_missions.has(mission_id):
+				_claimed_missions.append(mission_id)
 	clear_incidents()
 	recalculate()
 	materials_changed.emit(materials, materials_cap)
