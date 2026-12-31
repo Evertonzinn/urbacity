@@ -82,6 +82,7 @@ var imported_house_count := 0
 var loaded_module_keys: Array[String] = []
 
 var _lots: Array[Dictionary] = []
+var _lot_name_status: Dictionary = {} # lookup O(1) para ocorrencias; atualizado em mutacoes
 var _next_lot_id := 1
 var _prefab_templates: Array[Dictionary] = []
 var _modular_templates: Dictionary = {}
@@ -331,6 +332,23 @@ func can_place_house(location: Vector3) -> bool:
 
 func get_lots() -> Array[Dictionary]:
 	return _lots.duplicate(true)
+
+
+func is_lot_operational(node_name: String) -> bool:
+	# Evita varredura e copia profunda por frame.
+	return bool(_lot_name_status.get(node_name, false))
+
+
+func finish_construction(node_name: String) -> bool:
+	for lot in _lots:
+		if String(lot["node_name"]) == node_name:
+			if not bool(lot.get("under_construction", false)):
+				return false
+			lot["under_construction"] = false
+			lot["operational_tier"] = int(lot.get("tier", 1))
+			_lot_name_status[node_name] = true
+			return true
+	return false
 
 
 func get_lot_at(location: Vector3, radius: float = 7.0) -> int:
@@ -1172,6 +1190,8 @@ func add_house(
 			"depth": LOT_DEPTH,
 			"level": pad_y,
 			"tier": clamped_tier,
+			"operational_tier": 0 if start_under_construction else clamped_tier,
+			"under_construction": start_under_construction,
 			"style": style,
 			"zone": resolved_zone,
 		})
@@ -1201,6 +1221,7 @@ func add_house(
 		_start_pop_tween(node_name, Vector3(0.08, 0.04, 0.08), 0.36)
 
 	house_count = _lots.size()
+	_lot_name_status[node_name] = not start_under_construction
 	return true
 
 
@@ -1213,10 +1234,19 @@ func upgrade_lot(lot_index: int, start_under_construction: bool = false) -> bool
 		return false
 	var next_tier: int = cur_tier + 1
 	lot["tier"] = next_tier
+	lot["under_construction"] = start_under_construction
+	if start_under_construction:
+		# Mantem o nivel concluido anterior ate a reforma terminar.
+		lot["operational_tier"] = cur_tier
+	else:
+		lot["operational_tier"] = next_tier
 	var node_name: String = String(lot["node_name"])
 	var home: Node3D = get_node_or_null(node_name) as Node3D
 	if home == null:
+		lot["tier"] = cur_tier
+		lot["under_construction"] = false
 		return false
+	_lot_name_status[node_name] = not start_under_construction
 	_kill_lot_tween(node_name)
 	_populate_lot_visual(node_name, int(lot.get("style", 0)), String(lot.get("zone", "residential")), next_tier)
 	if start_under_construction:
@@ -1244,6 +1274,7 @@ func remove_lot(lot_index: int) -> Dictionary:
 		remove_child(home)
 		home.queue_free()
 	_lots.remove_at(lot_index)
+	_lot_name_status.erase(node_name)
 	house_count = _lots.size()
 	_sync_terrain_lots()
 	_realign_nodes()
@@ -1303,6 +1334,7 @@ func clear_all() -> void:
 			_batch_root.remove_child(b_child)
 			b_child.queue_free()
 	_lots.clear()
+	_lot_name_status.clear()
 	_next_lot_id = 1
 	house_count = 0
 	imported_house_count = 0
@@ -1338,6 +1370,8 @@ func load_initial_neighborhood() -> void:
 			"depth": LOT_DEPTH,
 			"level": pad_y,
 			"tier": 1,
+			"operational_tier": 1,
+			"under_construction": false,
 			"style": i,
 			"zone": zones[i],
 		})
@@ -1347,6 +1381,7 @@ func load_initial_neighborhood() -> void:
 		var pt: Vector2 = coordinates[i]
 		var lot: Dictionary = _lots[i]
 		var node_name: String = String(lot["node_name"])
+		_lot_name_status[node_name] = true
 		var home := Node3D.new()
 		home.name = node_name
 		home.position = Vector3(pt.x, terrain.mesh_height_at(pt.x, pt.y) + 0.08, pt.y)
@@ -1394,6 +1429,8 @@ func load_serialized_lots(saved_lots: Array) -> void:
 			"depth": LOT_DEPTH,
 			"level": terrain.mesh_height_at(x, z),
 			"tier": clampi(int(d.get("tier", d.get("level", 1))), 1, 3),
+			"operational_tier": clampi(int(d.get("tier", d.get("level", 1))), 1, 3),
+			"under_construction": false,
 			"style": int(d.get("style", id)),
 			"zone": raw_zone if raw_zone in VALID_ZONES else "residential",
 		})
@@ -1401,6 +1438,7 @@ func load_serialized_lots(saved_lots: Array) -> void:
 	for lot in _lots:
 		var c: Vector2 = lot["center"]
 		var node_name: String = String(lot["node_name"])
+		_lot_name_status[node_name] = true
 		var home := Node3D.new()
 		home.name = node_name
 		home.position = Vector3(c.x, terrain.mesh_height_at(c.x, c.y) + 0.08, c.y)

@@ -22,6 +22,7 @@ const BASE_WATER_SUPPLY := 420
 
 const MAT_BASE_BUY_UNIT := 250
 const MAT_BASE_SELL_UNIT := 210
+const MARKET_RULES = preload("res://scripts/material_market.gd")
 
 const MAX_ACTIVE_INCIDENTS := 2
 const FIRST_INCIDENT_DELAY := 28.0
@@ -335,12 +336,7 @@ func get_city_hall_count() -> int:
 
 
 func get_mat_trade_prices() -> Dictionary:
-	var buy_discount: int = mini(depot_max_tier, 3) * 10 + (10 if city_hall_count > 0 else 0)
-	var sell_bonus: int = mini(depot_max_tier, 3) * 18 + (15 if city_hall_count > 0 else 0)
-	return {
-		"buy_unit": maxi(150, MAT_BASE_BUY_UNIT - buy_discount),
-		"sell_unit": MAT_BASE_SELL_UNIT + sell_bonus,
-	}
+	return MARKET_RULES.prices(depot_max_tier, city_hall_count, MAT_BASE_BUY_UNIT, MAT_BASE_SELL_UNIT)
 
 
 func buy_materials(requested_qty: int) -> Dictionary:
@@ -388,8 +384,11 @@ func _collect_sources(lots: Array[Dictionary]) -> Dictionary:
 	for lot in lots:
 		var z: String = String(lot.get("zone", "residential"))
 		if sources.has(z):
+			var active_tier: int = int(lot.get("operational_tier", lot.get("tier", 1)))
+			if active_tier <= 0:
+				continue
 			var c: Vector2 = lot["center"]
-			var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
+			var tier: int = clampi(active_tier, 1, 3)
 			var arr: Array = sources[z]
 			arr.append({"pos": c, "radius": get_service_radius(z, tier), "tier": tier})
 	return sources
@@ -483,8 +482,11 @@ func recalculate() -> void:
 	}
 
 	for lot in lots:
-		# Usa "tier" (1..3). "level" guarda a cota de altitude do terreno!
-		var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
+		# A economia usa somente o tier operacional; o tier visual pode estar em obra.
+		var tier: int = int(lot.get("operational_tier", lot.get("tier", 1)))
+		if tier <= 0:
+			continue
+		tier = clampi(tier, 1, 3)
 		var z: String = String(lot.get("zone", "residential"))
 		var c: Vector2 = lot["center"]
 
@@ -694,15 +696,11 @@ func _advance_month() -> void:
 func _update_incidents(sim_delta: float) -> void:
 	if buildings == null:
 		return
-	var lots: Array[Dictionary] = buildings.get_lots()
-	var valid_names: Dictionary = {}
-	for lot in lots:
-		valid_names[String(lot["node_name"])] = true
-
+	# Consulta indexada: nunca duplica profundamente todos os lotes a cada frame.
 	var i: int = _active_incidents.size() - 1
 	while i >= 0:
 		var inc: Dictionary = _active_incidents[i]
-		if not valid_names.has(String(inc["node_name"])):
+		if not buildings.is_lot_operational(String(inc["node_name"])):
 			_active_incidents.remove_at(i)
 			i -= 1
 			continue
@@ -731,7 +729,7 @@ func _update_incidents(sim_delta: float) -> void:
 	if _active_incidents.size() < MAX_ACTIVE_INCIDENTS:
 		_incident_cooldown -= sim_delta
 		if _incident_cooldown <= 0.0:
-			_spawn_random_incident(lots)
+			_spawn_random_incident(buildings.get_lots())
 			_incident_cooldown = _rng.randf_range(32.0, 52.0)
 
 
@@ -740,7 +738,7 @@ func _spawn_random_incident(lots: Array[Dictionary]) -> void:
 	for idx in range(lots.size()):
 		var lot: Dictionary = lots[idx]
 		var z: String = String(lot.get("zone", "residential"))
-		if z in ["residential", "commercial", "industrial", "factory"]:
+		if z in ["residential", "commercial", "industrial", "factory"] and buildings.is_lot_operational(String(lot["node_name"])):
 			if get_incident_for_lot(String(lot["node_name"])).is_empty():
 				candidates.append({"idx": idx, "lot": lot})
 	if candidates.is_empty():
@@ -791,7 +789,7 @@ func trigger_test_incident(inc_type: String = "") -> Dictionary:
 	var picked_idx := -1
 	for i in range(lots.size()):
 		var z: String = String(lots[i].get("zone", "residential"))
-		if z in ["residential", "commercial", "industrial", "factory"] and get_incident_for_lot(String(lots[i]["node_name"])).is_empty():
+		if z in ["residential", "commercial", "industrial", "factory"] and buildings.is_lot_operational(String(lots[i]["node_name"])) and get_incident_for_lot(String(lots[i]["node_name"])).is_empty():
 			picked_idx = i
 			break
 	if picked_idx < 0:

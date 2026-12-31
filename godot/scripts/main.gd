@@ -22,6 +22,9 @@ const FLOATING_TEXT_SCRIPT = preload("res://scripts/floating_text.gd")
 const CONSTRUCTION_SCRIPT = preload("res://scripts/construction_site.gd")
 
 const SAVE_PATH := "user://urbarys_save.json"
+const SAVE_CODEC = preload("res://scripts/city_save_codec.gd")
+const TOAST_SCRIPT = preload("res://scripts/toast_overlay.gd")
+const COVERAGE_SCRIPT = preload("res://scripts/coverage_overlay.gd")
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
@@ -100,13 +103,8 @@ var _robbery_ring_mat: StandardMaterial3D
 var _radius_ring_tex: ImageTexture
 
 var _coverage_root: Node3D
-var _coverage_mats: Dictionary = {}
-var _coverage_plane_mesh: PlaneMesh
 
-var _toast_panel: PanelContainer
-var _toast_title: Label
-var _toast_sub: Label
-var _toast_age := 99.0
+var _toast_overlay
 
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
@@ -191,7 +189,8 @@ func _ready() -> void:
 	_create_ghosts()
 	_init_coverage_overlay()
 	_init_incident_markers()
-	_create_toast_ui()
+	_toast_overlay = TOAST_SCRIPT.new()
+	add_child(_toast_overlay)
 
 	camera_rig = CAMERA_SCRIPT.new()
 	camera_rig.name = "CameraRig"
@@ -241,7 +240,6 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_update_toast(delta)
 	_update_incident_markers(delta)
 	if _sim_paused or _sim_speed <= 0.0:
 		return
@@ -259,23 +257,10 @@ func _process(delta: float) -> void:
 
 
 func _init_coverage_overlay() -> void:
-	_coverage_root = Node3D.new()
+	_coverage_root = COVERAGE_SCRIPT.new()
 	_coverage_root.name = "CoverageOverlay"
 	add_child(_coverage_root)
-
-	_coverage_plane_mesh = PlaneMesh.new()
-	_coverage_plane_mesh.size = Vector2(2.0, 2.0)
-
-	for key_raw in SERVICE_RING_COLORS.keys():
-		var k: String = String(key_raw)
-		var col: Color = SERVICE_RING_COLORS[k]
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = _radius_ring_tex
-		mat.albedo_color = Color(col.r, col.g, col.b, 0.42)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_coverage_mats[k] = mat
+	_coverage_root.call("configure", terrain, _radius_ring_tex, SERVICE_RING_COLORS)
 
 
 func _on_coverage_overlay_requested(mode: String) -> void:
@@ -292,37 +277,8 @@ func _on_coverage_overlay_requested(mode: String) -> void:
 
 
 func _rebuild_coverage_overlay() -> void:
-	if _coverage_root == null or sim == null:
-		return
-	for child in _coverage_root.get_children():
-		_coverage_root.remove_child(child)
-		child.queue_free()
-
-	_coverage_root.visible = not _xray_active and not _coverage_overlay_mode.is_empty()
-	if _coverage_overlay_mode.is_empty():
-		return
-
-	var sources: Dictionary = sim.get_coverage_sources(_coverage_overlay_mode)
-	var y_bias := 0.55
-	for key_raw in sources.keys():
-		var z_key: String = String(key_raw)
-		var mat: StandardMaterial3D = _coverage_mats.get(z_key)
-		if mat == null:
-			continue
-		var list: Array = sources[z_key]
-		for entry in list:
-			var pos: Vector2 = entry["pos"]
-			var radius: float = float(entry["radius"])
-			if radius <= 0.1:
-				continue
-			var ring := MeshInstance3D.new()
-			ring.mesh = _coverage_plane_mesh
-			ring.material_override = mat
-			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ring.position = Vector3(pos.x, terrain.mesh_height_at(pos.x, pos.y) + y_bias, pos.y)
-			ring.scale = Vector3(radius, 1.0, radius)
-			_coverage_root.add_child(ring)
-		y_bias += 0.08
+	if _coverage_root != null and sim != null:
+		_coverage_root.call("rebuild", sim, _coverage_overlay_mode, _xray_active)
 
 
 func _on_tax_rate_changed(rate: int) -> void:
@@ -332,88 +288,9 @@ func _on_tax_rate_changed(rate: int) -> void:
 	hud.set_status("Alíquota de impostos ajustada para %d%%." % rate)
 
 
-func _create_toast_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.name = "ToastLayer"
-	layer.layer = 20
-	add_child(layer)
-
-	var anchor := Control.new()
-	anchor.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(anchor)
-
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	center.offset_top = 66.0
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	anchor.add_child(center)
-
-	_toast_panel = PanelContainer.new()
-	_toast_panel.visible = false
-	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.13, 0.17, 0.94)
-	style.border_color = Color(0.24, 0.88, 0.62, 0.95)
-	style.border_width_left = 2
-	style.border_width_right = 2
-	style.border_width_top = 2
-	style.border_width_bottom = 2
-	style.corner_radius_top_left = 10
-	style.corner_radius_top_right = 10
-	style.corner_radius_bottom_left = 10
-	style.corner_radius_bottom_right = 10
-	style.content_margin_left = 20.0
-	style.content_margin_right = 20.0
-	style.content_margin_top = 10.0
-	style.content_margin_bottom = 10.0
-	_toast_panel.add_theme_stylebox_override("panel", style)
-	center.add_child(_toast_panel)
-
-	var box := VBoxContainer.new()
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_theme_constant_override("separation", 2)
-	_toast_panel.add_child(box)
-
-	_toast_title = Label.new()
-	_toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_title.add_theme_font_size_override("font_size", 14)
-	_toast_title.add_theme_color_override("font_color", Color("#56f0a5"))
-	box.add_child(_toast_title)
-
-	_toast_sub = Label.new()
-	_toast_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast_sub.add_theme_font_size_override("font_size", 15)
-	_toast_sub.add_theme_color_override("font_color", Color("#f2f7f5"))
-	box.add_child(_toast_sub)
-
-
 func _show_toast(title: String, subtitle: String, accent: Color = Color("#56f0a5")) -> void:
-	if _toast_panel == null:
-		return
-	_toast_title.text = title
-	_toast_title.add_theme_color_override("font_color", accent)
-	_toast_sub.text = subtitle
-	var style: StyleBoxFlat = _toast_panel.get_theme_stylebox("panel") as StyleBoxFlat
-	if style != null:
-		style.border_color = Color(accent.r, accent.g, accent.b, 0.95)
-	_toast_age = 0.0
-	_toast_panel.visible = true
-	_toast_panel.modulate.a = 0.0
-
-
-func _update_toast(delta: float) -> void:
-	if _toast_panel == null or not _toast_panel.visible:
-		return
-	_toast_age += delta
-	if _toast_age < 0.22:
-		_toast_panel.modulate.a = _toast_age / 0.22
-	elif _toast_age < TOAST_HOLD_SECONDS - 0.65:
-		_toast_panel.modulate.a = 1.0
-	elif _toast_age < TOAST_HOLD_SECONDS:
-		_toast_panel.modulate.a = clampf((TOAST_HOLD_SECONDS - _toast_age) / 0.65, 0.0, 1.0)
-	else:
-		_toast_panel.visible = false
+	if _toast_overlay != null:
+		_toast_overlay.show_message(title, subtitle, accent)
 
 
 func _on_speed_requested(speed_val: int) -> void:
@@ -844,6 +721,9 @@ func _update_active_sites(sim_delta: float) -> void:
 		if site.finished:
 			houses.set_lot_reveal(node_name, 1.0, start_ratio)
 			houses.play_lot_pop_in(node_name)
+			if houses.finish_construction(node_name):
+				sim.recalculate()
+				_rebuild_coverage_overlay()
 			var c: Vector2 = entry["center"]
 			var h: float = terrain.mesh_height_at(c.x, c.y) + float(entry["target_h"]) + 2.5
 			var done_txt := "Nível %d!" % int(entry["tier"]) if bool(entry["is_upgrade"]) else "Concluído!"
@@ -1433,6 +1313,10 @@ func _on_upgrade_requested(lot_index: int) -> void:
 	var yaw: float = houses.facade_heading_at(Vector3(center.x, 0.0, center.y))
 
 	if houses.upgrade_lot(lot_index, true):
+		# Reformas nao podem manter ocorrencias ativas sobre um canteiro.
+		sim.cancel_incident_for_lot(node_name)
+		_remove_incident_markers_for_lot(node_name)
+		hud.update_incidents(sim.get_active_incidents())
 		sim.spend(cost)
 		if mat_cost > 0:
 			sim.spend_materials(mat_cost)
@@ -1488,18 +1372,13 @@ func _on_demolish_requested(lot_index: int) -> void:
 
 
 func _save_city() -> void:
-	var road_data: Array[Dictionary] = []
-	for p in roads.get_profiles():
-		var f: Vector3 = p["from"]
-		var t: Vector3 = p["to"]
-		road_data.append({"from": [f.x, f.y, f.z], "to": [t.x, t.y, t.z], "y0": float(p["y0"]), "y1": float(p["y1"])})
-	var payload := {
-		"version": 2,
-		"owned_tiles": terrain.serialize_owned_tiles(),
-		"roads": road_data,
-		"lots": houses.serialize_lots(),
-		"sim": sim.get_save_state(),
-	}
+	# Save v2 nao representa progresso de obras. Nao permitir que F5
+	# converta predios inacabados em concluidos apos F9 (Save v3 futuro).
+	if not _active_sites.is_empty():
+		hud.set_status("Conclua as obras antes de salvar. Save v3 de obras sera implementado separadamente.")
+		audio.play("error", 0.02, -3.0)
+		return
+	var payload: Dictionary = SAVE_CODEC.build_payload(terrain, roads, houses, sim)
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file == null:
 		hud.set_status("Erro ao gravar arquivo de salvamento.")
@@ -1521,8 +1400,8 @@ func _load_city() -> void:
 		hud.set_status("Erro ao ler arquivo de salvamento.")
 		audio.play("error", 0.02, -3.0)
 		return
-	var parsed = JSON.parse_string(file.get_as_text())
-	if not (parsed is Dictionary):
+	var parsed: Dictionary = SAVE_CODEC.parse_payload(file.get_as_text())
+	if parsed.is_empty():
 		hud.set_status("Save inválido ou corrompido.")
 		audio.play("error", 0.02, -3.0)
 		return
