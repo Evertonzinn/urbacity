@@ -174,7 +174,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		if location.y < -1.0:
 			hud.set_status("Não é possível construir na água.")
 			return
-		if roads.is_on_road(location):
+		if roads.is_on_road(location, 6.0):
 			hud.set_status("Lote muito perto da via ou da calcada.")
 		elif houses.add_house(location, houses.house_count):
 			_update_status()

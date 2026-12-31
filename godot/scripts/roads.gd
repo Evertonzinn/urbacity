@@ -163,7 +163,7 @@ func intersects_lots(start: Vector3, end: Vector3, lots: Array[Dictionary]) -> b
 		var center: Vector2 = lot["center"]
 		var t: float = clampf((center - from).dot(delta) / sq, 0.0, 1.0)
 		var gap: float = center.distance_to(from + delta * t)
-		var limit: float = maxf(float(lot["width"]), float(lot["depth"])) * 0.5 + ROAD_WIDTH * 0.5 + 0.6
+		var limit: float = maxf(float(lot["width"]), float(lot["depth"])) * 0.5 + SIDEWALK_WIDTH * 0.5 + 0.6
 		if gap < limit:
 			return true
 	return false
