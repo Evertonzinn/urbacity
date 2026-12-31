@@ -173,5 +173,35 @@ func _run_smoke_test() -> void:
 		push_error("M04: mobiliario das esquinas ausente")
 		quit(1)
 		return
-	print("URBARYS M04 SMOKE PASS: WASD, vias, 8 faixas, 12 lotes, bloqueios e mobiliario.")
+	# M05: acabamento visual em lote, sem objetos individuais por arbusto.
+	var details_node: Node = world.get_node_or_null("NeighborhoodDetails")
+	if details_node == null or int(details_node.get("lot_count")) != lots.size():
+		push_error("M05: acabamentos nao correspondem aos lotes")
+		quit(1)
+		return
+	for name in ["LotPaths", "LotBorders", "LotShrubs"]:
+		var instance: MultiMeshInstance3D = details_node.get_node_or_null(name) as MultiMeshInstance3D
+		if instance == null or instance.multimesh == null:
+			push_error("M05: instancia urbana ausente: " + name)
+			quit(1)
+			return
+		if instance.multimesh.instance_count < lots.size():
+			push_error("M05: detalhes insuficientes: " + name)
+			quit(1)
+			return
+	var forest: Node = world.get_node("Forests")
+	for name in ["TreeTrunks", "TreeCrowns", "PineTrunks", "PineCrowns"]:
+		if forest.get_node_or_null(name) == null:
+			push_error("M05: variacao de arvores ausente: " + name)
+			quit(1)
+			return
+	var homesteads: Node = world.get_node("Neighborhoods")
+	for i in range(12):
+		var house: Node3D = homesteads.get_node("House_%03d" % (i + 1))
+		var planted_level: float = terrain_node.mesh_height_at(house.position.x, house.position.z)
+		if absf(house.position.y - (planted_level + 0.08)) > 0.15:
+			push_error("M05: casa fora do terreno: " + house.name)
+			quit(1)
+			return
+	print("URBARYS M05 SMOKE PASS: sistemas anteriores, fachadas, lotes e vegetacao MultiMesh.")
 	quit(0)

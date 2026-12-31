@@ -11,6 +11,7 @@ const ASSET_BUILDINGS := [
 ]
 
 var terrain
+var roads
 var house_count := 0
 var imported_house_count := 0
 var _lots: Array[Dictionary] = []
@@ -117,6 +118,8 @@ func add_house(location: Vector3, style: int = 0, register_lot: bool = true) -> 
 	var home := Node3D.new()
 	home.name = "House_%03d" % (house_count + 1)
 	home.position = Vector3(location.x, terrain.mesh_height_at(location.x, location.z) + 0.08, location.z)
+	# A fachada +Z acompanha o lado da rua mais proxima.
+	home.rotation.y = _facade_heading(location)
 	add_child(home)
 
 	# Apenas uma casa importada a cada quatro lotes durante o benchmark.
@@ -176,6 +179,29 @@ func load_initial_neighborhood() -> void:
 		add_house(Vector3(coordinates[i].x, 0.0, coordinates[i].y), i, false)
 
 
+func _facade_heading(location: Vector3) -> float:
+	if roads == null:
+		return 0.0
+	var nearest_distance := INF
+	var toward_road := Vector2(0.0, 1.0)
+	for road in roads.get_profiles():
+		var start: Vector3 = road["from"]
+		var finish: Vector3 = road["to"]
+		var a := Vector2(start.x, start.z)
+		var segment := Vector2(finish.x - start.x, finish.z - start.z)
+		var segment_sq: float = segment.length_squared()
+		if segment_sq < 0.01:
+			continue
+		var point := Vector2(location.x, location.z)
+		var t: float = clampf((point - a).dot(segment) / segment_sq, 0.0, 1.0)
+		var delta := a + segment * t - point
+		var distance_to_road: float = delta.length()
+		if distance_to_road > 0.001 and distance_to_road < nearest_distance:
+			nearest_distance = distance_to_road
+			toward_road = delta.normalized()
+	return atan2(toward_road.x, toward_road.y)
+
+
 func _load_asset_models() -> void:
 	for filename in ASSET_BUILDINGS:
 		var path: String = ASSET_FOLDER + filename
@@ -228,7 +254,14 @@ func _add_imported_model(home: Node3D, scene: PackedScene) -> bool:
 	if footprint <= 0.001:
 		model.queue_free()
 		return false
-	var factor: float = 7.8 / footprint
+	# Nao esticar edificios altos para caber no lote: altura maxima varia
+	# conforme a categoria, mantendo a proporcao real do modelo.
+	var height_limit: float = 8.5
+	if house_count % 12 == 4:
+		height_limit = 11.0
+	elif house_count % 12 == 8:
+		height_limit = 13.0
+	var factor: float = minf(7.8 / footprint, height_limit / maxf(extent.y, 0.01))
 	model.scale *= factor
 	model.position = Vector3(
 		-(minimum.x + maximum.x) * 0.5 * factor,

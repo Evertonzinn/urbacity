@@ -1,10 +1,12 @@
 extends Node3D
-## Floresta com apenas dois draws principais (tronco e copa) via MultiMesh.
-## Seed fixa e posições estáveis para comparação de performance.
+## M05: duas silhuetas de arvores com instanciamento, sem aumentar a
+## quantidade de individuos do M04 nem o custo por arvore.
 
-var terrain
 const TREE_SEED := 17821
 const TREE_ATTEMPTS := 350
+
+var terrain
+var tree_count := 0
 
 
 func _ready() -> void:
@@ -15,8 +17,10 @@ func _ready() -> void:
 func _generate_forest() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = TREE_SEED
-	var positions: Array[Vector3] = []
-	var heights: Array[float] = []
+	var deciduous: Array[Vector3] = []
+	var deciduous_scales: Array[float] = []
+	var conifers: Array[Vector3] = []
+	var conifer_scales: Array[float] = []
 	for i in range(TREE_ATTEMPTS):
 		var x: float = rng.randf_range(-113.0, 113.0)
 		var z: float = rng.randf_range(-113.0, 113.0)
@@ -26,53 +30,51 @@ func _generate_forest() -> void:
 			continue
 		if Vector2(x + 76.0, z - 57.0).length() < 32.0:
 			continue
-		positions.append(Vector3(x, terrain.mesh_height_at(x, z), z))
-		heights.append(rng.randf_range(0.78, 1.4))
-	_create_instances("TreeTrunks", _trunk_mesh(), Color("#6d503c"), positions, heights, 0)
-	_create_instances("TreeCrowns", _crown_mesh(), Color("#3e7047"), positions, heights, 1)
-
-
-func _create_instances(label: String, source_mesh: Mesh, color: Color, positions: Array[Vector3], heights: Array[float], part: int) -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = source_mesh
-	mm.instance_count = positions.size()
-	for i in range(positions.size()):
-		var scale_factor := heights[i]
-		var center := positions[i]
-		if part == 0:
-			center.y += 1.75 * scale_factor
+		var position := Vector3(x, terrain.mesh_height_at(x, z), z)
+		if rng.randf() < 0.33:
+			conifers.append(position)
+			conifer_scales.append(rng.randf_range(0.86, 1.26))
 		else:
-			center.y += 4.0 * scale_factor
-		var transform := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), center)
-		mm.set_instance_transform(i, transform)
-	var instance := MultiMeshInstance3D.new()
-	instance.name = label
-	instance.multimesh = mm
-	instance.material_override = _material(color)
-	add_child(instance)
-
-
-func _material(color: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.9
-	return mat
-
-
-func _trunk_mesh() -> CylinderMesh:
+			deciduous.append(position)
+			deciduous_scales.append(rng.randf_range(0.76, 1.31))
+	tree_count = deciduous.size() + conifers.size()
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.24
 	trunk.bottom_radius = 0.43
 	trunk.height = 3.5
 	trunk.radial_segments = 5
-	return trunk
+	var rounded := SphereMesh.new()
+	rounded.radius = 2.6
+	rounded.height = 4.6
+	rounded.radial_segments = 7
+	rounded.rings = 4
+	var conical := CylinderMesh.new()
+	conical.top_radius = 0.0
+	conical.bottom_radius = 2.35
+	conical.height = 5.6
+	conical.radial_segments = 7
+	_create_instances("TreeTrunks", trunk, Color("#6d503c"), deciduous, deciduous_scales, 1.75)
+	_create_instances("TreeCrowns", rounded, Color("#487a45"), deciduous, deciduous_scales, 4.1)
+	_create_instances("PineTrunks", trunk, Color("#665044"), conifers, conifer_scales, 1.75)
+	_create_instances("PineCrowns", conical, Color("#355b43"), conifers, conifer_scales, 4.1)
 
 
-func _crown_mesh() -> SphereMesh:
-	var foliage := SphereMesh.new()
-	foliage.radius = 2.6
-	foliage.height = 5.0
-	foliage.radial_segments = 7
-	foliage.rings = 4
-	return foliage
+func _create_instances(label: String, source: Mesh, color: Color, positions: Array[Vector3], scales: Array[float], offset_y: float) -> void:
+	if positions.is_empty():
+		return
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = source
+	multimesh.instance_count = positions.size()
+	for i in range(positions.size()):
+		var size: float = scales[i]
+		var location: Vector3 = positions[i] + Vector3.UP * (offset_y * size)
+		multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * size), location))
+	var instance := MultiMeshInstance3D.new()
+	instance.name = label
+	instance.multimesh = multimesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.92
+	instance.material_override = material
+	add_child(instance)

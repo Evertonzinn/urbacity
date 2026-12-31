@@ -173,6 +173,60 @@ malha viaria Quaternius validada, lotes com acesso viario formal,
 colisoes de veiculos ou sistema de save. Nao ha garantia de 40 FPS
 ate homologacao na GT 730.
 
+## M05 — Acabamento e proporcoes de bairro (30/12/2026)
+
+Escopo deliberadamente limitado para preservar a GT 730 e os controles PC/Android:
+
+- Predios Quaternius: preserva proporcoes do glTF, restringindo altura dos
+  edificios demonstrativos em vez de normalizar apenas pelo comprimento.
+  Todos os glTF continuam opcionais, com fallback procedural.
+- Fachadas orientadas para a rua mais proxima: funciona com as vias
+  iniciais e em ruas novas; para quarteiroes reais sera necessario
+  vinculo topologico explicito entre lote e acesso.
+- Lotes: calaminhos de acesso, bordas laterais/fundo e arbustos leves
+  usando tres MultiMeshes, nao centenas de MeshInstance3D.
+  As 12 casas existentes permanecem nas mesmas coordenadas.
+- Vegetacao: duas silhuetas (copa arredondada e conifera), sem aumentar
+  os 350 sorteios de individuos ja usados. Sao quatro MultiMeshes.
+- HUD de diagnostico: FPS, draw calls e numero de primitivas do frame.
+  Os contadores de renderizacao podem mostrar zero em exportacoes
+  release; usar debug para comparar.
+
+### Homologacao local obrigatoria
+
+```bash
+cd /mnt/ows-data/urbacity
+git status --short
+git pull --ff-only origin main
+~/.local/bin/godot --headless --editor --path godot --import --rendering-method gl_compatibility
+~/.local/bin/godot --headless --path godot --script res://scripts/smoke_test.gd
+~/.local/bin/godot --path godot --rendering-method gl_compatibility
+```
+
+O teste verifica as estruturas, mas nao valida visualmente glTF externos
+nem FPS. Compare pelo menos 60 segundos no mesmo enquadramento do M04:
+referencia observada ~33 FPS. Se o FPS cair abaixo de 30 de modo
+sustentado, nao aumente a densidade; registre FPS/draws/primitivas.
+
+### Rollback local
+
+Antes de alterar o Git, garanta `git status --short` limpo.
+Para voltar temporariamente ao M04 sem sobrescrever arquivos:
+
+```bash
+cd /mnt/ows-data/urbacity
+git switch --detach a6fd68d1a2b8c5d2898fff0f1a83995f0b3579db
+```
+
+Para retornar ao codigo atual:
+
+```bash
+git switch main
+```
+
+O M05 **nao** instala assets nem altera a versao Web ou dados salvos.
+Ainda nao possui edifcios LOD, navegacao, save, trafego ou acabado PBR final.
+
 ## Limitações ainda existentes
 
 A implementação é uma fundação jogável, não uma cidade realista com

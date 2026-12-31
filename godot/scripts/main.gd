@@ -9,6 +9,7 @@ const BUILDINGS_SCRIPT = preload("res://scripts/buildings.gd")
 const VEGETATION_SCRIPT = preload("res://scripts/vegetation.gd")
 const HUD_SCRIPT = preload("res://scripts/hud.gd")
 const URBAN_PROPS_SCRIPT = preload("res://scripts/urban_props.gd")
+const NEIGHBORHOOD_DETAILS_SCRIPT = preload("res://scripts/neighborhood_details.gd")
 
 var terrain
 var camera_rig
@@ -16,6 +17,7 @@ var roads
 var houses
 var vegetation
 var urban_props
+var neighborhood_details
 var hud
 var current_tool := "inspect"
 var _pending_start := Vector3.ZERO
@@ -39,8 +41,15 @@ func _ready() -> void:
 	houses = BUILDINGS_SCRIPT.new()
 	houses.name = "Neighborhoods"
 	houses.terrain = terrain
+	houses.roads = roads
 	add_child(houses)
 	houses.load_initial_neighborhood()
+
+	neighborhood_details = NEIGHBORHOOD_DETAILS_SCRIPT.new()
+	neighborhood_details.name = "NeighborhoodDetails"
+	neighborhood_details.terrain = terrain
+	neighborhood_details.buildings = houses
+	add_child(neighborhood_details)
 
 	vegetation = VEGETATION_SCRIPT.new()
 	vegetation.name = "Forests"
@@ -177,6 +186,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		if roads.is_on_road(location, 6.0):
 			hud.set_status("Lote muito perto da via ou da calcada.")
 		elif houses.add_house(location, houses.house_count):
+			neighborhood_details.rebuild()
 			_update_status()
 		else:
 			hud.set_status("Lote invalido: fora do mapa ou sobre outra construcao.")
@@ -191,6 +201,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				hud.set_status("Rua recusada: esta via atravessaria um lote construido.")
 			elif roads.build_road(_pending_start, location):
 				houses.realign_to_terrain()
+				neighborhood_details.rebuild()
 				urban_props.rebuild()
 				_road_pending = false
 				_update_status()

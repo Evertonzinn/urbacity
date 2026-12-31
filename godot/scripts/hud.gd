@@ -36,7 +36,7 @@ func _ready() -> void:
 	layout.add_child(title)
 
 	var subheading := Label.new()
-	subheading.text = "M04  •  Bairro urbano • PC / Android"
+	subheading.text = "M05  •  Bairros detalhados • PC / Android"
 	subheading.add_theme_font_size_override("font_size", 12)
 	subheading.add_theme_color_override("font_color", Color("#98c4d5"))
 	layout.add_child(subheading)
@@ -146,4 +146,6 @@ func _process(delta: float) -> void:
 	if _accumulated > 0.6:
 		_accumulated = 0.0
 		if _fps != null:
-			_fps.text = "FPS: %d  |  OpenGL Compatibility" % Engine.get_frames_per_second()
+			var calls: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			var primitives: int = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+			_fps.text = "FPS: %d  |  Draws: %d  |  Primitivas: %d" % [Engine.get_frames_per_second(), calls, primitives]
