@@ -1,7 +1,8 @@
 extends Node3D
-## Biblioteca modular completa (glTF Quaternius Downtown MegaKit) com zonas R/C/I,
-## evolução tier 1->3 (mantendo "level" como cota do terreno para smoke_test e underground),
-## demolição segura por ID, sombra AO falsa e janelas noturnas.
+## Biblioteca modular Quaternius Downtown MegaKit em MultiMesh global:
+## reduz milhares de draw calls para poucas dezenas, mantendo zonas R/C/I,
+## evolução tier 1->3 ("level" = cota do terreno), demolição segura por ID,
+## sombra AO falsa, animação pop-in e janelas noturnas.
 
 const ASSET_FOLDER := "res://assets/quaternius/downtown/Exports/glTF (Godot)/"
 const PREFAB_FILES := [
@@ -31,6 +32,15 @@ const MODULAR_FILES := {
 const LOT_WIDTH := 10.0
 const LOT_DEPTH := 11.0
 
+const FOUNDATION_COLOR := Color("#7f827c")
+const PARAPET_COLOR := Color("#8e7969")
+const CORNER_COLORS: Array[Color] = [
+	Color("#8e5445"),
+	Color("#6d625a"),
+	Color("#4b535c"),
+	Color("#9a806b"),
+]
+
 var terrain
 var roads
 var house_count := 0
@@ -39,27 +49,45 @@ var loaded_module_keys: Array[String] = []
 
 var _lots: Array[Dictionary] = []
 var _next_lot_id := 1
-var _prefabs: Array[PackedScene] = []
-var _modular: Dictionary = {}
-var _modular_bounds: Dictionary = {}
+var _prefab_templates: Array[Dictionary] = []
+var _modular_templates: Dictionary = {}
+var _part_meshes: Dictionary = {}
 var _glass_materials: Array[StandardMaterial3D] = []
 var _glass_cache: Dictionary = {}
 var _night_factor := 0.0
 
-var _foundation_mat: StandardMaterial3D
-var _corner_mats: Array[StandardMaterial3D] = []
+var _batch_root: Node3D
+var _visual_cache: Dictionary = {}
+var _lot_slots: Dictionary = {}
+var _active_tweens: Dictionary = {}
+
+var _box_mat: StandardMaterial3D
+var _box_mesh: BoxMesh
 var _shadow_mat: StandardMaterial3D
 var _shadow_mesh: PlaneMesh
-var _parapet_mat: StandardMaterial3D
 var _tank_mat: StandardMaterial3D
+var _tank_mesh: CylinderMesh
 
 
 func _ready() -> void:
-	_foundation_mat = _mat(Color("#7f827c"), 0.90)
-	_parapet_mat = _mat(Color("#8e7969"), 0.88)
-	_tank_mat = _mat(Color("#4f748d"), 0.50, 0.35)
-	for c in [Color("#8e5445"), Color("#6d625a"), Color("#4b535c"), Color("#9a806b")]:
-		_corner_mats.append(_mat(c, 0.84))
+	_box_mat = StandardMaterial3D.new()
+	_box_mat.vertex_color_use_as_albedo = true
+	_box_mat.roughness = 0.87
+	_box_mat.metallic = 0.0
+
+	_box_mesh = BoxMesh.new()
+	_box_mesh.size = Vector3.ONE
+
+	_tank_mat = StandardMaterial3D.new()
+	_tank_mat.albedo_color = Color("#4f748d")
+	_tank_mat.roughness = 0.50
+	_tank_mat.metallic = 0.35
+
+	_tank_mesh = CylinderMesh.new()
+	_tank_mesh.top_radius = 1.45
+	_tank_mesh.bottom_radius = 1.45
+	_tank_mesh.height = 3.2
+	_tank_mesh.radial_segments = 12
 
 	_shadow_mat = StandardMaterial3D.new()
 	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -67,17 +95,15 @@ func _ready() -> void:
 	_shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_shadow_mat.albedo_texture = _create_contact_shadow_tex()
 	_shadow_mat.albedo_color = Color(0.05, 0.07, 0.09, 0.44)
+
 	_shadow_mesh = PlaneMesh.new()
 	_shadow_mesh.size = Vector2(1.0, 1.0)
+
+	_batch_root = Node3D.new()
+	_batch_root.name = "BatchedCityMeshes"
+	add_child(_batch_root)
+
 	_load_assets()
-
-
-func _mat(color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = roughness
-	m.metallic = metallic
-	return m
 
 
 func _create_contact_shadow_tex() -> ImageTexture:
@@ -93,25 +119,23 @@ func _create_contact_shadow_tex() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func _load_assets() -> void:
-	loaded_module_keys.clear()
-	for filename in PREFAB_FILES:
-		var path: String = ASSET_FOLDER + filename
-		if ResourceLoader.exists(path):
-			var res: Resource = ResourceLoader.load(path)
-			if res is PackedScene:
-				_prefabs.append(res as PackedScene)
-	for key in MODULAR_FILES.keys():
-		var path: String = ASSET_FOLDER + String(MODULAR_FILES[key])
-		if ResourceLoader.exists(path):
-			var res: Resource = ResourceLoader.load(path)
-			if res is PackedScene:
-				_modular[key] = res
-				loaded_module_keys.append(String(key))
-				var sample: Node = (res as PackedScene).instantiate()
-				if sample is Node3D:
-					_modular_bounds[key] = _measure_aabb(sample as Node3D)
-				sample.free()
+func _resolve_material(mat: Material) -> Material:
+	if not (mat is StandardMaterial3D):
+		return mat
+	var sm: StandardMaterial3D = mat as StandardMaterial3D
+	var mat_name: String = sm.resource_name.to_lower()
+	var is_glass: bool = mat_name.contains("glass") or mat_name.contains("window") or (sm.metallic > 0.35 and sm.roughness < 0.35)
+	if not is_glass:
+		return mat
+	var id: int = sm.get_instance_id()
+	if not _glass_cache.has(id):
+		var dup: StandardMaterial3D = sm.duplicate() as StandardMaterial3D
+		dup.emission_enabled = true
+		dup.emission = Color("#ffcf7f")
+		dup.emission_energy_multiplier = _night_factor * 1.45
+		_glass_cache[id] = dup
+		_glass_materials.append(dup)
+	return _glass_cache[id]
 
 
 func _collect_meshes(node: Node, local_xf: Transform3D, out: Array[Dictionary]) -> void:
@@ -124,15 +148,23 @@ func _collect_meshes(node: Node, local_xf: Transform3D, out: Array[Dictionary]) 
 		_collect_meshes(child, xf, out)
 
 
-func _measure_aabb(root_node: Node3D) -> AABB:
-	var meshes: Array[Dictionary] = []
-	_collect_meshes(root_node, Transform3D.IDENTITY, meshes)
+func _extract_template(scene: PackedScene, template_id: String) -> Dictionary:
+	var root_node: Node = scene.instantiate()
+	if not (root_node is Node3D):
+		root_node.free()
+		return {}
+	var raw_meshes: Array[Dictionary] = []
+	_collect_meshes(root_node, Transform3D.IDENTITY, raw_meshes)
 	var min_v := Vector3(INF, INF, INF)
 	var max_v := Vector3(-INF, -INF, -INF)
 	var found := false
-	for entry in meshes:
+	var parts: Array[Dictionary] = []
+
+	for p_idx in range(raw_meshes.size()):
+		var entry: Dictionary = raw_meshes[p_idx]
 		var mi: MeshInstance3D = entry["node"]
 		var xf: Transform3D = entry["xf"]
+		var mesh: Mesh = mi.mesh
 		var b: AABB = mi.get_aabb()
 		for i in range(8):
 			var c: Vector3 = xf * (b.position + Vector3(
@@ -143,33 +175,63 @@ func _measure_aabb(root_node: Node3D) -> AABB:
 			min_v = min_v.min(c)
 			max_v = max_v.max(c)
 			found = true
-	return AABB(min_v, max_v - min_v) if found else AABB(Vector3.ZERO, Vector3.ZERO)
 
-
-func _tag_glass_materials(root_node: Node3D) -> void:
-	var meshes: Array[Dictionary] = []
-	_collect_meshes(root_node, Transform3D.IDENTITY, meshes)
-	for entry in meshes:
-		var mi: MeshInstance3D = entry["node"]
-		var mesh: Mesh = mi.mesh
+		# MultiMeshInstance3D não suporta surface override por índice:
+		# duplica o recurso Mesh 1x apenas se houver troca (ex.: material de vidro).
+		var needs_dup := false
+		var resolved_mats: Array[Material] = []
 		for s in range(mesh.get_surface_count()):
-			var mat: Material = mi.get_active_material(s)
-			if not (mat is StandardMaterial3D):
-				continue
-			var sm: StandardMaterial3D = mat as StandardMaterial3D
-			var mat_name: String = sm.resource_name.to_lower()
-			var is_glass: bool = mat_name.contains("glass") or mat_name.contains("window") or (sm.metallic > 0.35 and sm.roughness < 0.35)
-			if not is_glass:
-				continue
-			var id: int = sm.get_instance_id()
-			if not _glass_cache.has(id):
-				var dup: StandardMaterial3D = sm.duplicate() as StandardMaterial3D
-				dup.emission_enabled = true
-				dup.emission = Color("#ffcf7f")
-				dup.emission_energy_multiplier = 0.0
-				_glass_cache[id] = dup
-				_glass_materials.append(dup)
-			mi.set_surface_override_material(s, _glass_cache[id])
+			var orig_mat: Material = mesh.surface_get_material(s)
+			var active_mat: Material = mi.get_active_material(s)
+			var res_mat: Material = _resolve_material(active_mat)
+			resolved_mats.append(res_mat)
+			if res_mat != orig_mat:
+				needs_dup = true
+
+		var final_mesh: Mesh = mesh
+		if needs_dup:
+			final_mesh = mesh.duplicate() as Mesh
+			for s in range(resolved_mats.size()):
+				if resolved_mats[s] != null:
+					final_mesh.surface_set_material(s, resolved_mats[s])
+
+		var batch_key := "%s:%d" % [template_id, p_idx]
+		_part_meshes[batch_key] = final_mesh
+		parts.append({"batch_key": batch_key, "xf": xf})
+
+	root_node.free()
+	if parts.is_empty():
+		return {}
+	var aabb := AABB(min_v, max_v - min_v) if found else AABB(Vector3.ZERO, Vector3.ZERO)
+	return {"parts": parts, "aabb": aabb}
+
+
+func _load_assets() -> void:
+	loaded_module_keys.clear()
+	_prefab_templates.clear()
+	_modular_templates.clear()
+	_part_meshes.clear()
+
+	for p_i in range(PREFAB_FILES.size()):
+		var filename: String = PREFAB_FILES[p_i]
+		var path: String = ASSET_FOLDER + filename
+		if ResourceLoader.exists(path):
+			var res: Resource = ResourceLoader.load(path)
+			if res is PackedScene:
+				var tpl: Dictionary = _extract_template(res as PackedScene, "prefab_%d" % p_i)
+				if not tpl.is_empty():
+					_prefab_templates.append(tpl)
+
+	for key_raw in MODULAR_FILES.keys():
+		var key: String = String(key_raw)
+		var path: String = ASSET_FOLDER + String(MODULAR_FILES[key])
+		if ResourceLoader.exists(path):
+			var res: Resource = ResourceLoader.load(path)
+			if res is PackedScene:
+				var tpl: Dictionary = _extract_template(res as PackedScene, "mod_" + key)
+				if not tpl.is_empty():
+					_modular_templates[key] = tpl
+					loaded_module_keys.append(key)
 
 
 func set_night_factor(night: float) -> void:
@@ -210,52 +272,50 @@ func facade_heading_at(location: Vector3) -> float:
 
 func _pick_key(candidates: Array[String], fallback: String) -> String:
 	for k in candidates:
-		if _modular.has(k):
+		if _modular_templates.has(k):
 			return k
 	return fallback
 
 
-func _add_contact_shadow(parent: Node3D, w: float, d: float) -> void:
-	var sh := MeshInstance3D.new()
-	sh.name = "ContactShadow"
-	sh.mesh = _shadow_mesh
-	sh.material_override = _shadow_mat
-	sh.position = Vector3(0.0, 0.04, 0.0)
-	sh.scale = Vector3(w, 1.0, d)
-	parent.add_child(sh)
+func _new_visual_data() -> Dictionary:
+	var parts: Array[Dictionary] = []
+	var boxes: Array[Dictionary] = []
+	var tanks: Array[Transform3D] = []
+	var shadows: Array[Transform3D] = []
+	return {"parts": parts, "boxes": boxes, "tanks": tanks, "shadows": shadows}
 
 
-func _add_box(parent: Node3D, label: String, size: Vector3, pos: Vector3, mat: Material) -> void:
-	var b := BoxMesh.new()
-	b.size = size
-	var mi := MeshInstance3D.new()
-	mi.name = label
-	mi.mesh = b
-	mi.material_override = mat
-	mi.position = pos
-	parent.add_child(mi)
+func _emit_template_parts(data: Dictionary, tpl: Dictionary, xf: Transform3D) -> void:
+	var dst: Array[Dictionary] = data["parts"]
+	var tpl_parts: Array[Dictionary] = tpl["parts"]
+	for p in tpl_parts:
+		var part_xf: Transform3D = p["xf"]
+		dst.append({"batch_key": String(p["batch_key"]), "xf": xf * part_xf})
 
 
-func _place_module(parent: Node3D, key: String, pos: Vector3, yaw: float, scale_vec: Vector3 = Vector3.ONE) -> void:
-	if not _modular.has(key):
+func _emit_box(data: Dictionary, parent_xf: Transform3D, size: Vector3, pos: Vector3, col: Color) -> void:
+	var dst: Array[Dictionary] = data["boxes"]
+	dst.append({"xf": parent_xf * Transform3D(Basis.IDENTITY.scaled(size), pos), "color": col})
+
+
+func _emit_shadow(data: Dictionary, w: float, d: float) -> void:
+	var dst: Array[Transform3D] = data["shadows"]
+	dst.append(Transform3D(Basis.IDENTITY.scaled(Vector3(w, 1.0, d)), Vector3(0.0, 0.04, 0.0)))
+
+
+func _emit_module(data: Dictionary, parent_xf: Transform3D, key: String, pos: Vector3, yaw: float, scale_vec: Vector3 = Vector3.ONE) -> void:
+	if not _modular_templates.has(key):
 		return
-	var inst: Node = (_modular[key] as PackedScene).instantiate()
-	if not (inst is Node3D):
-		inst.free()
-		return
-	var n: Node3D = inst as Node3D
-	n.position = pos
-	n.rotation.y = yaw
-	n.scale = scale_vec
-	parent.add_child(n)
-	_tag_glass_materials(n)
+	var mod_xf := Transform3D(Basis(Vector3.UP, yaw).scaled_local(scale_vec), pos)
+	_emit_template_parts(data, _modular_templates[key], parent_xf * mod_xf)
 
 
-## Distribui módulos de qualquer largura (2m, 4m, etc.) ao longo de um vão de 8.0m sem frestas.
-func _tile_facade(container: Node3D, key: String, n_dir: Vector3, r_dir: Vector3, face_dist: float, y: float, yaw: float, target_h: float = 0.0) -> void:
-	if not _modular.has(key):
+## Distribui módulos de qualquer largura ao longo de um vão de 8.0m sem frestas.
+func _tile_facade(data: Dictionary, parent_xf: Transform3D, key: String, n_dir: Vector3, r_dir: Vector3, face_dist: float, y: float, yaw: float, target_h: float = 0.0) -> void:
+	if not _modular_templates.has(key):
 		return
-	var b: AABB = _modular_bounds.get(key, AABB(Vector3(-1, 0, -0.2), Vector3(2, 3, 0.2)))
+	var tpl: Dictionary = _modular_templates[key]
+	var b: AABB = tpl["aabb"]
 	var w: float = maxf(b.size.x, 0.5)
 	var span := 8.0
 	var count: int = maxi(1, int(roundf(span / w)))
@@ -269,16 +329,13 @@ func _tile_facade(container: Node3D, key: String, n_dir: Vector3, r_dir: Vector3
 	for i in range(count):
 		var slot_x: float = -span * 0.5 + (float(i) + 0.5) * cell_w
 		var pos: Vector3 = n_dir * (face_dist - max_z) + r_dir * (slot_x - center_offset_x) + Vector3.UP * (y - b.position.y * sy)
-		_place_module(container, key, pos, yaw, Vector3(sx, sy, 1.0))
+		_emit_module(data, parent_xf, key, pos, yaw, Vector3(sx, sy, 1.0))
 
 
-func _build_modular_lot(home: Node3D, style: int, zone: String, tier: int) -> bool:
-	if not _modular.has("roof_4"):
+func _build_modular_lot(data: Dictionary, style: int, zone: String, tier: int) -> bool:
+	if not _modular_templates.has("roof_4"):
 		return false
-	var container := Node3D.new()
-	container.name = "QuaterniusModular"
-	container.scale = Vector3.ONE * 0.90
-	home.add_child(container)
+	var container_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.90), Vector3.ZERO)
 
 	var ground_key: String = _pick_key(["wall_store"], "win_brick")
 	var wall_key: String = _pick_key(["win_brick"], "wall_store")
@@ -306,14 +363,14 @@ func _build_modular_lot(home: Node3D, style: int, zone: String, tier: int) -> bo
 		elif variant == 2:
 			wall_key = _pick_key(["win_brick_curved", "win_brick"], wall_key)
 			ground_key = _pick_key(["wall_trim_win", "wall_store"], ground_key)
-			use_mansard = _modular.has("roof_slate")
+			use_mansard = _modular_templates.has("roof_slate")
 
 	var base_y := 0.24
 	var floor_h := 3.0
 	var half := 4.0
 	var total_wall_h: float = float(floors + 1) * floor_h
 
-	_add_box(container, "Plinth", Vector3(8.4, 0.30, 8.4), Vector3(0.0, 0.09, 0.0), _foundation_mat)
+	_emit_box(data, container_xf, Vector3(8.4, 0.30, 8.4), Vector3(0.0, 0.09, 0.0), FOUNDATION_COLOR)
 
 	var sides := [
 		{"yaw": 0.0, "axis_n": Vector3(0, 0, 1), "axis_r": Vector3(1, 0, 0), "front": true},
@@ -322,71 +379,60 @@ func _build_modular_lot(home: Node3D, style: int, zone: String, tier: int) -> bo
 		{"yaw": -PI * 0.5, "axis_n": Vector3(-1, 0, 0), "axis_r": Vector3(0, 0, 1), "front": false},
 	]
 	for s in sides:
-		var yaw: float = s["yaw"]
+		var yaw: float = float(s["yaw"])
 		var n_dir: Vector3 = s["axis_n"]
 		var r_dir: Vector3 = s["axis_r"]
-		_tile_facade(container, ground_key, n_dir, r_dir, half, base_y, yaw, floor_h)
+		_tile_facade(data, container_xf, ground_key, n_dir, r_dir, half, base_y, yaw, floor_h)
 		if bool(s["front"]) and door_key != "":
-			var db: AABB = _modular_bounds.get(door_key, AABB())
+			var db: AABB = _modular_templates[door_key]["aabb"]
 			var cx: float = -(db.position.x + db.size.x * 0.5)
-			_place_module(container, door_key, n_dir * (half + 0.09) + r_dir * cx + Vector3.UP * base_y, yaw)
+			_emit_module(data, container_xf, door_key, n_dir * (half + 0.09) + r_dir * cx + Vector3.UP * base_y, yaw)
 		for f in range(floors):
-			_tile_facade(container, wall_key, n_dir, r_dir, half, base_y + float(f + 1) * floor_h, yaw, floor_h)
+			_tile_facade(data, container_xf, wall_key, n_dir, r_dir, half, base_y + float(f + 1) * floor_h, yaw, floor_h)
 		if cornice_key != "":
-			_tile_facade(container, cornice_key, n_dir, r_dir, half + 0.14, base_y + total_wall_h - 0.1, yaw, 0.0)
+			_tile_facade(data, container_xf, cornice_key, n_dir, r_dir, half + 0.14, base_y + total_wall_h - 0.1, yaw, 0.0)
 		if use_mansard:
-			_tile_facade(container, "roof_slate", n_dir, r_dir, half, base_y + total_wall_h + 0.15, yaw, 0.0)
+			_tile_facade(data, container_xf, "roof_slate", n_dir, r_dir, half, base_y + total_wall_h + 0.15, yaw, 0.0)
 
-	var corner_mat: StandardMaterial3D = _corner_mats[2 if zone == "commercial" else posmod(style, _corner_mats.size())]
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_add_box(container, "CornerPier", Vector3(0.42, total_wall_h + 0.15, 0.42),
-					Vector3(sx * 3.92, base_y + total_wall_h * 0.5, sz * 3.92), corner_mat)
+	var corner_col: Color = CORNER_COLORS[2 if zone == "commercial" else posmod(style, CORNER_COLORS.size())]
+	for sx_raw in [-1.0, 1.0]:
+		var sx: float = float(sx_raw)
+		for sz_raw in [-1.0, 1.0]:
+			var sz: float = float(sz_raw)
+			_emit_box(data, container_xf, Vector3(0.42, total_wall_h + 0.15, 0.42),
+					Vector3(sx * 3.92, base_y + total_wall_h * 0.5, sz * 3.92), corner_col)
 
 	var roof_surface_y: float = base_y + total_wall_h + (3.15 if use_mansard else 0.72)
-	for rx in [-2.0, 2.0]:
-		for rz in [-2.0, 2.0]:
-			_place_module(container, "roof_4", Vector3(rx, roof_surface_y + 0.2, rz), 0.0)
+	for rx_raw in [-2.0, 2.0]:
+		var rx: float = float(rx_raw)
+		for rz_raw in [-2.0, 2.0]:
+			var rz: float = float(rz_raw)
+			_emit_module(data, container_xf, "roof_4", Vector3(rx, roof_surface_y + 0.2, rz), 0.0)
 
 	if not use_mansard:
-		_add_box(container, "ParapetN", Vector3(8.2, 0.42, 0.28), Vector3(0.0, roof_surface_y + 0.18, -3.96), _parapet_mat)
-		_add_box(container, "ParapetS", Vector3(8.2, 0.42, 0.28), Vector3(0.0, roof_surface_y + 0.18, 3.96), _parapet_mat)
-		_add_box(container, "ParapetW", Vector3(0.28, 0.42, 8.2), Vector3(-3.96, roof_surface_y + 0.18, 0.0), _parapet_mat)
-		_add_box(container, "ParapetE", Vector3(0.28, 0.42, 8.2), Vector3(3.96, roof_surface_y + 0.18, 0.0), _parapet_mat)
+		_emit_box(data, container_xf, Vector3(8.2, 0.42, 0.28), Vector3(0.0, roof_surface_y + 0.18, -3.96), PARAPET_COLOR)
+		_emit_box(data, container_xf, Vector3(8.2, 0.42, 0.28), Vector3(0.0, roof_surface_y + 0.18, 3.96), PARAPET_COLOR)
+		_emit_box(data, container_xf, Vector3(0.28, 0.42, 8.2), Vector3(-3.96, roof_surface_y + 0.18, 0.0), PARAPET_COLOR)
+		_emit_box(data, container_xf, Vector3(0.28, 0.42, 8.2), Vector3(3.96, roof_surface_y + 0.18, 0.0), PARAPET_COLOR)
 
-	if _modular.has("ac"):
-		var ab: AABB = _modular_bounds.get("ac", AABB())
-		_place_module(container, "ac", Vector3(-1.4, roof_surface_y - ab.position.y, -1.2), 0.0)
-		_place_module(container, "ac", Vector3(1.1, roof_surface_y - ab.position.y, -1.4), PI * 0.5)
+	if _modular_templates.has("ac"):
+		var ab: AABB = _modular_templates["ac"]["aabb"]
+		_emit_module(data, container_xf, "ac", Vector3(-1.4, roof_surface_y - ab.position.y, -1.2), 0.0)
+		_emit_module(data, container_xf, "ac", Vector3(1.1, roof_surface_y - ab.position.y, -1.4), PI * 0.5)
 
 	if zone == "industrial":
-		var tank := CylinderMesh.new()
-		tank.top_radius = 1.45
-		tank.bottom_radius = 1.45
-		tank.height = 3.2
-		tank.radial_segments = 12
-		var t_mi := MeshInstance3D.new()
-		t_mi.mesh = tank
-		t_mi.material_override = _tank_mat
-		t_mi.position = Vector3(-1.3, roof_surface_y + 1.6, 1.0)
-		container.add_child(t_mi)
+		var tanks: Array[Transform3D] = data["tanks"]
+		tanks.append(container_xf * Transform3D(Basis.IDENTITY, Vector3(-1.3, roof_surface_y + 1.6, 1.0)))
 
-	_add_contact_shadow(home, 9.8, 9.8)
+	_emit_shadow(data, 9.8, 9.8)
 	return true
 
 
-func _add_prefab_model(home: Node3D, scene: PackedScene, style: int, tier: int) -> bool:
-	var root_node: Node = scene.instantiate()
-	if not (root_node is Node3D):
-		root_node.free()
-		return false
-	var model: Node3D = root_node as Node3D
-	home.add_child(model)
-	var bounds: AABB = _measure_aabb(model)
+func _add_prefab_model(data: Dictionary, tpl: Dictionary, style: int, tier: int) -> bool:
+	var bounds: AABB = tpl["aabb"]
 	var extent: Vector3 = bounds.size
 	var footprint: float = maxf(extent.x, extent.z)
 	if footprint <= 0.001:
-		model.queue_free()
 		return false
 	var height_limit: float = 12.5 + float(tier - 1) * 4.5
 	if style % 3 == 1:
@@ -394,33 +440,226 @@ func _add_prefab_model(home: Node3D, scene: PackedScene, style: int, tier: int) 
 	elif style % 3 == 2:
 		height_limit += 5.0
 	var factor: float = minf(8.2 / footprint, height_limit / maxf(extent.y, 0.01))
-	model.scale *= factor
-	model.position = Vector3(
+	var model_pos := Vector3(
 		-(bounds.position.x + extent.x * 0.5) * factor,
 		-bounds.position.y * factor + 0.18,
 		-(bounds.position.z + extent.z * 0.5) * factor
 	)
-	model.name = "QuaterniusBuilding"
-	_tag_glass_materials(model)
-	_add_box(home, "Foundation", Vector3(8.2, 0.28, 8.2), Vector3(0.0, 0.08, 0.0), _foundation_mat)
-	_add_contact_shadow(home, 10.6, 10.6)
+	var model_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * factor), model_pos)
+	_emit_template_parts(data, tpl, model_xf)
+	_emit_box(data, Transform3D.IDENTITY, Vector3(8.2, 0.28, 8.2), Vector3(0.0, 0.08, 0.0), FOUNDATION_COLOR)
+	_emit_shadow(data, 10.6, 10.6)
 	return true
 
 
-func _populate_lot_visual(home: Node3D, style: int, zone: String, tier: int) -> bool:
+func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int) -> bool:
+	var data: Dictionary = _new_visual_data()
 	var placed := false
-	if zone == "commercial" and _prefabs.size() > 0 and tier >= 2 and style % 2 == 0:
-		placed = _add_prefab_model(home, _prefabs[posmod(style, _prefabs.size())], style, tier)
-	elif zone == "residential" and _prefabs.size() > 0 and style % 4 == 0:
-		placed = _add_prefab_model(home, _prefabs[posmod(int(style / 4), _prefabs.size())], style, tier)
+	if zone == "commercial" and _prefab_templates.size() > 0 and tier >= 2 and style % 2 == 0:
+		placed = _add_prefab_model(data, _prefab_templates[posmod(style, _prefab_templates.size())], style, tier)
+	elif zone == "residential" and _prefab_templates.size() > 0 and style % 4 == 0:
+		placed = _add_prefab_model(data, _prefab_templates[posmod(int(style / 4), _prefab_templates.size())], style, tier)
 	if not placed:
-		placed = _build_modular_lot(home, style, zone, tier)
-	if not placed and _prefabs.size() > 0:
-		placed = _add_prefab_model(home, _prefabs[posmod(style, _prefabs.size())], style, tier)
+		placed = _build_modular_lot(data, style, zone, tier)
+	if not placed and _prefab_templates.size() > 0:
+		placed = _add_prefab_model(data, _prefab_templates[posmod(style, _prefab_templates.size())], style, tier)
 	if not placed:
-		_add_box(home, "Foundation", Vector3(7.0, 0.35, 7.0), Vector3(0.0, 0.14, 0.0), _foundation_mat)
-		_add_box(home, "HouseWalls", Vector3(6.6, 4.4, 6.6), Vector3(0.0, 2.5, 0.0), _corner_mats[posmod(style, _corner_mats.size())])
+		_emit_box(data, Transform3D.IDENTITY, Vector3(7.0, 0.35, 7.0), Vector3(0.0, 0.14, 0.0), FOUNDATION_COLOR)
+		_emit_box(data, Transform3D.IDENTITY, Vector3(6.6, 4.4, 6.6), Vector3(0.0, 2.5, 0.0), CORNER_COLORS[posmod(style, CORNER_COLORS.size())])
+	_visual_cache[node_name] = data
 	return placed
+
+
+func _compute_custom_aabb(transforms: Array[Transform3D], pad_xz: float = 24.0, pad_y_top: float = 48.0) -> AABB:
+	var min_p := Vector3(INF, INF, INF)
+	var max_p := Vector3(-INF, -INF, -INF)
+	for xf in transforms:
+		var o: Vector3 = xf.origin
+		min_p = min_p.min(o)
+		max_p = max_p.max(o)
+	return AABB(
+		min_p - Vector3(pad_xz, 20.0, pad_xz),
+		(max_p - min_p) + Vector3(pad_xz * 2.0, pad_y_top, pad_xz * 2.0)
+	)
+
+
+func _record_slot(node_name: String, mm: MultiMesh, idx: int, local_xf: Transform3D) -> void:
+	if not _lot_slots.has(node_name):
+		var empty_slots: Array[Dictionary] = []
+		_lot_slots[node_name] = empty_slots
+	var arr: Array[Dictionary] = _lot_slots[node_name]
+	arr.append({"mm": mm, "idx": idx, "local_xf": local_xf})
+
+
+func _rebuild_batches() -> void:
+	if _batch_root == null:
+		return
+	for child in _batch_root.get_children():
+		_batch_root.remove_child(child)
+		child.queue_free()
+	_lot_slots.clear()
+
+	var part_batches: Dictionary = {}
+	var box_items: Array[Dictionary] = []
+	var tank_items: Array[Dictionary] = []
+	var shadow_items: Array[Dictionary] = []
+
+	for key_raw in _visual_cache.keys():
+		var node_name: String = String(key_raw)
+		var home: Node3D = get_node_or_null(node_name) as Node3D
+		if home == null:
+			continue
+		var home_xf: Transform3D = home.transform
+		var data: Dictionary = _visual_cache[node_name]
+
+		var parts: Array[Dictionary] = data["parts"]
+		for p in parts:
+			var b_key: String = String(p["batch_key"])
+			if not _part_meshes.has(b_key):
+				continue
+			if not part_batches.has(b_key):
+				var arr: Array[Dictionary] = []
+				part_batches[b_key] = arr
+			var local_xf: Transform3D = p["xf"]
+			(part_batches[b_key] as Array[Dictionary]).append({
+				"node_name": node_name,
+				"local_xf": local_xf,
+				"world_xf": home_xf * local_xf,
+			})
+
+		var boxes: Array[Dictionary] = data["boxes"]
+		for b_item in boxes:
+			var b_local: Transform3D = b_item["xf"]
+			box_items.append({
+				"node_name": node_name,
+				"local_xf": b_local,
+				"world_xf": home_xf * b_local,
+				"color": b_item["color"],
+			})
+
+		var tanks: Array[Transform3D] = data["tanks"]
+		for t_local in tanks:
+			tank_items.append({
+				"node_name": node_name,
+				"local_xf": t_local,
+				"world_xf": home_xf * t_local,
+			})
+
+		var shadows: Array[Transform3D] = data["shadows"]
+		for s_local in shadows:
+			shadow_items.append({
+				"node_name": node_name,
+				"local_xf": s_local,
+				"world_xf": home_xf * s_local,
+			})
+
+	for b_key_raw in part_batches.keys():
+		var b_key: String = String(b_key_raw)
+		var items: Array[Dictionary] = part_batches[b_key]
+		if items.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _part_meshes[b_key]
+		mm.instance_count = items.size()
+		var xfs: Array[Transform3D] = []
+		for i in range(items.size()):
+			var item: Dictionary = items[i]
+			var wxf: Transform3D = item["world_xf"]
+			mm.set_instance_transform(i, wxf)
+			xfs.append(wxf)
+			_record_slot(String(item["node_name"]), mm, i, item["local_xf"])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Batch_" + b_key.replace(":", "_")
+		mmi.multimesh = mm
+		mmi.custom_aabb = _compute_custom_aabb(xfs)
+		_batch_root.add_child(mmi)
+
+	if not box_items.is_empty():
+		var mm_b := MultiMesh.new()
+		mm_b.transform_format = MultiMesh.TRANSFORM_3D
+		mm_b.use_colors = true
+		mm_b.mesh = _box_mesh
+		mm_b.instance_count = box_items.size()
+		var xfs_b: Array[Transform3D] = []
+		for i in range(box_items.size()):
+			var item: Dictionary = box_items[i]
+			var wxf: Transform3D = item["world_xf"]
+			mm_b.set_instance_transform(i, wxf)
+			mm_b.set_instance_color(i, item["color"])
+			xfs_b.append(wxf)
+			_record_slot(String(item["node_name"]), mm_b, i, item["local_xf"])
+		var mmi_b := MultiMeshInstance3D.new()
+		mmi_b.name = "BuildingBoxes"
+		mmi_b.multimesh = mm_b
+		mmi_b.material_override = _box_mat
+		mmi_b.custom_aabb = _compute_custom_aabb(xfs_b, 16.0, 42.0)
+		_batch_root.add_child(mmi_b)
+
+	if not tank_items.is_empty():
+		var mm_t := MultiMesh.new()
+		mm_t.transform_format = MultiMesh.TRANSFORM_3D
+		mm_t.mesh = _tank_mesh
+		mm_t.instance_count = tank_items.size()
+		var xfs_t: Array[Transform3D] = []
+		for i in range(tank_items.size()):
+			var item: Dictionary = tank_items[i]
+			var wxf: Transform3D = item["world_xf"]
+			mm_t.set_instance_transform(i, wxf)
+			xfs_t.append(wxf)
+			_record_slot(String(item["node_name"]), mm_t, i, item["local_xf"])
+		var mmi_t := MultiMeshInstance3D.new()
+		mmi_t.name = "BuildingTanks"
+		mmi_t.multimesh = mm_t
+		mmi_t.material_override = _tank_mat
+		mmi_t.custom_aabb = _compute_custom_aabb(xfs_t, 12.0, 24.0)
+		_batch_root.add_child(mmi_t)
+
+	if not shadow_items.is_empty():
+		var mm_s := MultiMesh.new()
+		mm_s.transform_format = MultiMesh.TRANSFORM_3D
+		mm_s.mesh = _shadow_mesh
+		mm_s.instance_count = shadow_items.size()
+		var xfs_s: Array[Transform3D] = []
+		for i in range(shadow_items.size()):
+			var item: Dictionary = shadow_items[i]
+			var wxf: Transform3D = item["world_xf"]
+			mm_s.set_instance_transform(i, wxf)
+			xfs_s.append(wxf)
+			_record_slot(String(item["node_name"]), mm_s, i, item["local_xf"])
+		var mmi_s := MultiMeshInstance3D.new()
+		mmi_s.name = "BuildingShadows"
+		mmi_s.multimesh = mm_s
+		mmi_s.material_override = _shadow_mat
+		mmi_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi_s.custom_aabb = _compute_custom_aabb(xfs_s, 14.0, 8.0)
+		_batch_root.add_child(mmi_s)
+
+
+func _apply_lot_scale(scale_vec: Vector3, node_name: String) -> void:
+	if not _lot_slots.has(node_name):
+		return
+	var home: Node3D = get_node_or_null(node_name) as Node3D
+	if home == null:
+		return
+	home.scale = scale_vec
+	var home_xf: Transform3D = home.transform
+	var slots: Array[Dictionary] = _lot_slots[node_name]
+	for slot in slots:
+		var mm: MultiMesh = slot["mm"]
+		var idx: int = int(slot["idx"])
+		if is_instance_valid(mm) and idx < mm.instance_count:
+			mm.set_instance_transform(idx, home_xf * (slot["local_xf"] as Transform3D))
+
+
+func _start_pop_tween(node_name: String, start_scale: Vector3, duration: float) -> void:
+	if _active_tweens.has(node_name):
+		var old_tw: Tween = _active_tweens[node_name]
+		if old_tw != null and old_tw.is_valid():
+			old_tw.kill()
+	var tw := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_method(_apply_lot_scale.bind(node_name), start_scale, Vector3.ONE, duration)
+	_active_tweens[node_name] = tw
 
 
 func add_house(location: Vector3, style: int = 0, register_lot: bool = true, zone_type: String = "residential", tier: int = 1) -> bool:
@@ -446,22 +685,24 @@ func add_house(location: Vector3, style: int = 0, register_lot: bool = true, zon
 			"zone": resolved_zone,
 		})
 		_sync_terrain_lots()
-		realign_to_terrain()
+		_realign_nodes()
 	_next_lot_id += 1
 
 	var home := Node3D.new()
 	home.name = node_name
 	home.position = Vector3(location.x, terrain.mesh_height_at(location.x, location.z) + 0.08, location.z)
 	home.rotation.y = _facade_heading(location)
-	add_child(home)
-
-	if _populate_lot_visual(home, style, resolved_zone, clamped_tier):
-		imported_house_count += 1
-		set_night_factor(_night_factor)
-
 	if register_lot:
 		home.scale = Vector3(0.08, 0.04, 0.08)
-		create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).tween_property(home, "scale", Vector3.ONE, 0.36)
+	add_child(home)
+
+	if _populate_lot_visual(node_name, style, resolved_zone, clamped_tier):
+		imported_house_count += 1
+	_rebuild_batches()
+	set_night_factor(_night_factor)
+
+	if register_lot:
+		_start_pop_tween(node_name, Vector3(0.08, 0.04, 0.08), 0.36)
 
 	house_count = _lots.size()
 	return true
@@ -476,16 +717,15 @@ func upgrade_lot(lot_index: int) -> bool:
 		return false
 	var next_tier: int = cur_tier + 1
 	lot["tier"] = next_tier
-	var home: Node3D = get_node_or_null(String(lot["node_name"])) as Node3D
+	var node_name: String = String(lot["node_name"])
+	var home: Node3D = get_node_or_null(node_name) as Node3D
 	if home == null:
 		return false
-	for child in home.get_children():
-		home.remove_child(child)
-		child.queue_free()
-	_populate_lot_visual(home, int(lot.get("style", 0)), String(lot.get("zone", "residential")), next_tier)
-	set_night_factor(_night_factor)
+	_populate_lot_visual(node_name, int(lot.get("style", 0)), String(lot.get("zone", "residential")), next_tier)
 	home.scale = Vector3(1.0, 0.35, 1.0)
-	create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).tween_property(home, "scale", Vector3.ONE, 0.32)
+	_rebuild_batches()
+	set_night_factor(_night_factor)
+	_start_pop_tween(node_name, Vector3(1.0, 0.35, 1.0), 0.32)
 	return true
 
 
@@ -493,14 +733,22 @@ func remove_lot(lot_index: int) -> Dictionary:
 	if lot_index < 0 or lot_index >= _lots.size():
 		return {}
 	var removed: Dictionary = _lots[lot_index].duplicate(true)
-	var home: Node3D = get_node_or_null(String(removed["node_name"])) as Node3D
+	var node_name: String = String(removed["node_name"])
+	if _active_tweens.has(node_name):
+		var tw: Tween = _active_tweens[node_name]
+		if tw != null and tw.is_valid():
+			tw.kill()
+		_active_tweens.erase(node_name)
+	_visual_cache.erase(node_name)
+	var home: Node3D = get_node_or_null(node_name) as Node3D
 	if home != null:
 		remove_child(home)
 		home.queue_free()
 	_lots.remove_at(lot_index)
 	house_count = _lots.size()
 	_sync_terrain_lots()
-	realign_to_terrain()
+	_realign_nodes()
+	_rebuild_batches()
 	return removed
 
 
@@ -520,17 +768,40 @@ func get_lots_for_smoke() -> Array[Dictionary]:
 	return _lots.duplicate(true)
 
 
-func realign_to_terrain() -> void:
+func _realign_nodes() -> bool:
+	var changed := false
 	for lot in _lots:
 		var building: Node3D = get_node_or_null(String(lot["node_name"])) as Node3D
 		if building != null:
-			building.position.y = terrain.mesh_height_at(building.position.x, building.position.z) + 0.08
+			var target_y: float = terrain.mesh_height_at(building.position.x, building.position.z) + 0.08
+			if absf(building.position.y - target_y) > 0.0001:
+				building.position.y = target_y
+				changed = true
+	return changed
+
+
+func realign_to_terrain() -> void:
+	if _realign_nodes():
+		_rebuild_batches()
 
 
 func clear_all() -> void:
+	for tw_raw in _active_tweens.values():
+		var tw: Tween = tw_raw
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_active_tweens.clear()
+	_visual_cache.clear()
+	_lot_slots.clear()
 	for child in get_children():
+		if child == _batch_root:
+			continue
 		remove_child(child)
 		child.queue_free()
+	if _batch_root != null:
+		for b_child in _batch_root.get_children():
+			_batch_root.remove_child(b_child)
+			b_child.queue_free()
 	_lots.clear()
 	_next_lot_id = 1
 	house_count = 0
@@ -575,14 +846,17 @@ func load_initial_neighborhood() -> void:
 	for i in range(coordinates.size()):
 		var pt: Vector2 = coordinates[i]
 		var lot: Dictionary = _lots[i]
+		var node_name: String = String(lot["node_name"])
 		var home := Node3D.new()
-		home.name = String(lot["node_name"])
+		home.name = node_name
 		home.position = Vector3(pt.x, terrain.mesh_height_at(pt.x, pt.y) + 0.08, pt.y)
 		home.rotation.y = _facade_heading(Vector3(pt.x, 0.0, pt.y))
 		add_child(home)
-		if _populate_lot_visual(home, i, String(lot["zone"]), 1):
+		if _populate_lot_visual(node_name, i, String(lot["zone"]), 1):
 			imported_house_count += 1
 	house_count = _lots.size()
+	_rebuild_batches()
+	set_night_factor(_night_factor)
 
 
 func serialize_lots() -> Array[Dictionary]:
@@ -624,14 +898,16 @@ func load_serialized_lots(saved_lots: Array) -> void:
 	_sync_terrain_lots()
 	for lot in _lots:
 		var c: Vector2 = lot["center"]
+		var node_name: String = String(lot["node_name"])
 		var home := Node3D.new()
-		home.name = String(lot["node_name"])
+		home.name = node_name
 		home.position = Vector3(c.x, terrain.mesh_height_at(c.x, c.y) + 0.08, c.y)
 		home.rotation.y = _facade_heading(Vector3(c.x, 0.0, c.y))
 		add_child(home)
-		if _populate_lot_visual(home, int(lot["style"]), String(lot["zone"]), int(lot["tier"])):
+		if _populate_lot_visual(node_name, int(lot["style"]), String(lot["zone"]), int(lot["tier"])):
 			imported_house_count += 1
 	house_count = _lots.size()
+	_rebuild_batches()
 	set_night_factor(_night_factor)
 
 
