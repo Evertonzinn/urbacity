@@ -37,5 +37,16 @@ func _run_smoke_test() -> void:
 		push_error("M01: edifícios iniciais ausentes")
 		quit(1)
 		return
-	print("URBARYS M01 SMOKE PASS: terreno, colisão, vias, casas, floresta, câmera e HUD.")
+	var road_mesh: MeshInstance3D = world.get_node("RoadNetwork/RoadSurface")
+	var normals: PackedVector3Array = road_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+	if normals.is_empty() or normals[0].y <= 0.0:
+		push_error("M02: normais da via não apontam para cima")
+		quit(1)
+		return
+	var asset_probe := "res://assets/quaternius/downtown/Exports/glTF (Godot)/Building_Small_1.gltf"
+	if FileAccess.file_exists(asset_probe) and world.get_node("Neighborhoods").imported_house_count < 1:
+		push_error("M02: glTF presente, mas não importado/instanciado. Verifique o log do Godot.")
+		quit(1)
+		return
+	print("URBARYS M02 SMOKE PASS: M01 íntegro, normais das vias corretas, assets opcionais verificados.")
 	quit(0)

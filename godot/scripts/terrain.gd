@@ -27,6 +27,26 @@ func height_at(x: float, z: float) -> float:
 	return hills + detail - basin
 
 
+func mesh_height_at(x: float, z: float) -> float:
+	# Altura da malha renderizada, interpolada pelos mesmos triângulos do terreno.
+	# Não confundir com height_at(), que usa ruído contínuo entre os vértices.
+	var fx: float = clampf((x + HALF_SIZE) / GRID_STEP, 0.0, (HALF_SIZE * 2.0 / GRID_STEP) - 0.0001)
+	var fz: float = clampf((z + HALF_SIZE) / GRID_STEP, 0.0, (HALF_SIZE * 2.0 / GRID_STEP) - 0.0001)
+	var ix: int = int(floorf(fx))
+	var iz: int = int(floorf(fz))
+	var tx: float = fx - float(ix)
+	var tz: float = fz - float(iz)
+	var x0: float = -HALF_SIZE + float(ix) * GRID_STEP
+	var z0: float = -HALF_SIZE + float(iz) * GRID_STEP
+	var y00: float = height_at(x0, z0)
+	var y10: float = height_at(x0 + GRID_STEP, z0)
+	var y01: float = height_at(x0, z0 + GRID_STEP)
+	var y11: float = height_at(x0 + GRID_STEP, z0 + GRID_STEP)
+	if tx + tz <= 1.0:
+		return y00 * (1.0 - tx - tz) + y10 * tx + y01 * tz
+	return y11 * (tx + tz - 1.0) + y10 * (1.0 - tz) + y01 * (1.0 - tx)
+
+
 func _generate() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

@@ -1,9 +1,19 @@
 extends Node3D
 ## Biblioteca provisória de habitações procedurais.
-## Substituível por cenas glTF/GLB sem alterar a interface add_house().
+## M02: substituição seletiva por glTF do Quaternius quando presente.
+## Preserva a geometria procedural como fallback e não exige novos downloads.
+
+const ASSET_FOLDER := "res://assets/quaternius/downtown/Exports/glTF (Godot)/"
+const ASSET_BUILDINGS := [
+	"Building_Small_1.gltf",
+	"Building_Medium_2_001.gltf",
+	"Building_Large_2.gltf",
+]
 
 var terrain
 var house_count := 0
+var imported_house_count := 0
+var _asset_models: Array[PackedScene] = []
 var _walls: Array[StandardMaterial3D] = []
 var _roofs: Array[StandardMaterial3D] = []
 var _window: StandardMaterial3D
@@ -19,6 +29,7 @@ func _ready() -> void:
 	_window = _material(Color("#345f70"))
 	_door = _material(Color("#4d493b"))
 	_trim = _material(Color("#efe9da"))
+	_load_asset_models()
 
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -80,6 +91,15 @@ func add_house(location: Vector3, style: int = 0) -> void:
 	home.position = Vector3(location.x, terrain.height_at(location.x, location.z) + 0.08, location.z)
 	add_child(home)
 
+	# Apenas uma casa importada a cada quatro lotes durante o benchmark.
+	# O custo gráfico inicial permanece controlado na GT 730.
+	if _asset_models.size() > 0 and house_count % 4 == 0:
+		var index: int = int(house_count / 4) % _asset_models.size()
+		if _add_imported_model(home, _asset_models[index]):
+			house_count += 1
+			imported_house_count += 1
+			return
+
 	_box(home, "Foundation", Vector3(7.0, 0.38, 7.0), Vector3(0, 0.15, 0), _trim)
 	_box(home, "HouseWalls", Vector3(6.6, 4.1, 6.6), Vector3(0, 2.4, 0), _walls[variant])
 	_roof(home, _roofs[variant])
@@ -106,3 +126,66 @@ func load_initial_neighborhood() -> void:
 	]
 	for i in range(coordinates.size()):
 		add_house(Vector3(coordinates[i].x, 0.0, coordinates[i].y), i)
+
+
+func _load_asset_models() -> void:
+	for filename in ASSET_BUILDINGS:
+		var path: String = ASSET_FOLDER + filename
+		if not ResourceLoader.exists(path):
+			continue
+		var resource: Resource = ResourceLoader.load(path)
+		if resource is PackedScene:
+			_asset_models.append(resource as PackedScene)
+
+
+func _add_imported_model(home: Node3D, scene: PackedScene) -> bool:
+	var root_node: Node = scene.instantiate()
+	if not root_node is Node3D:
+		root_node.free()
+		return false
+	var model: Node3D = root_node as Node3D
+	home.add_child(model)
+
+	# Normaliza o modelo de origem usando o AABB combinado das malhas.
+	# Assim não dependemos de assumir dimensões ou pivô dos glTF.
+	var meshes: Array[MeshInstance3D] = []
+	if model is MeshInstance3D:
+		meshes.append(model as MeshInstance3D)
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		if child is MeshInstance3D:
+			meshes.append(child as MeshInstance3D)
+	var has_bounds := false
+	var minimum := Vector3(INF, INF, INF)
+	var maximum := Vector3(-INF, -INF, -INF)
+	for mesh_node in meshes:
+		if mesh_node.mesh == null:
+			continue
+		var bounds: AABB = mesh_node.get_aabb()
+		var relative: Transform3D = model.global_transform.affine_inverse() * mesh_node.global_transform
+		for i in range(8):
+			var corner := bounds.position + Vector3(
+				bounds.size.x * float(i & 1),
+				bounds.size.y * float((i >> 1) & 1),
+				bounds.size.z * float((i >> 2) & 1)
+			)
+			var point: Vector3 = relative * corner
+			minimum = minimum.min(point)
+			maximum = maximum.max(point)
+			has_bounds = true
+	if not has_bounds:
+		model.queue_free()
+		return false
+	var extent: Vector3 = maximum - minimum
+	var footprint: float = maxf(extent.x, extent.z)
+	if footprint <= 0.001:
+		model.queue_free()
+		return false
+	var factor: float = 7.8 / footprint
+	model.scale *= factor
+	model.position = Vector3(
+		-(minimum.x + maximum.x) * 0.5 * factor,
+		-minimum.y * factor + 0.3,
+		-(minimum.z + maximum.z) * 0.5 * factor
+	)
+	model.name = "QuaterniusBuilding"
+	return true
