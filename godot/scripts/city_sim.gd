@@ -36,6 +36,8 @@ const MAT_BASE_BUY_UNIT := 250
 const MAT_BASE_SELL_UNIT := 210
 const MARKET_RULES = preload("res://scripts/material_market.gd")
 const MISSION_CATALOG = preload("res://scripts/mission_catalog.gd")
+const GOVERNMENT_POLICIES = preload("res://scripts/government_policies.gd")
+const INDUSTRIAL_GOODS = preload("res://scripts/industrial_goods.gd")
 
 const MAX_ACTIVE_INCIDENTS := 2
 const FIRST_INCIDENT_DELAY := 28.0
@@ -203,6 +205,9 @@ var _next_incident_id := 1
 var _active_incidents: Array[Dictionary] = []
 var _reached_milestones: Array[int] = []
 var _claimed_missions: Array[String] = []
+var _government_choices: Dictionary = {}
+var _goods_stock: Dictionary = INDUSTRIAL_GOODS.START_STOCK.duplicate()
+var _goods_production: Dictionary = {"wood": 0, "concrete": 0, "steel": 0}
 var _rng := RandomNumberGenerator.new()
 
 
@@ -541,6 +546,7 @@ func recalculate() -> void:
 	var w_dem := 0
 	var mat_cap := BASE_MAT_STORAGE
 	var mat_prod := 0
+	var factory_tiers: Array[int] = [0, 0, 0]
 	var dep_cnt := 0
 	var dep_max := 0
 	var ch_cnt := 0
@@ -637,6 +643,7 @@ func recalculate() -> void:
 				w_dem += 10 * tier
 				mat_prod += 6 * tier
 			"factory":
+				factory_tiers[tier - 1] += 1
 				ind_jobs += 26 * tier
 				mat_prod += 22 * tier
 				p_dem += 28 * tier
@@ -733,6 +740,11 @@ func recalculate() -> void:
 		sewer_demand = w_dem
 		utility_coverage = {"power": 1.0, "water": 1.0, "sewer": 1.0}
 
+	_goods_production = {
+		"wood": factory_tiers[0] * 5 + factory_tiers[1] * 7 + factory_tiers[2] * 9,
+		"concrete": factory_tiers[1] * 4 + factory_tiers[2] * 6,
+		"steel": factory_tiers[2] * 3
+	}
 	materials_cap = mat_cap
 	materials = mini(materials, materials_cap)
 	materials_prod = mat_prod
@@ -762,9 +774,10 @@ func recalculate() -> void:
 	var service_lift: float = minf(global_park_bonus, 14.0) + float(ch_max * 4) + float(education_pct) * 0.08 + float(safety_pct) * 0.05 + float(fire_cov_pct) * 0.04 + float(transit_pct) * 0.04 + float(telecom_pct) * 0.04
 
 	tax_happiness_delta = int(roundf(-tax_penalty))
+	var government_modifiers: Dictionary = GOVERNMENT_POLICIES.modifiers(_government_choices)
 	var health_penalty: float = float(100 - health_pct) * 0.16 if r_count > 0 else 0.0
 	var sanitation_penalty: float = (1.0 - sewer_ok) * 16.0
-	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty - sanitation_penalty)), 12, 100)
+	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty - sanitation_penalty + float(government_modifiers["happiness"]))), 12, 100)
 	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
 	jobs = com_jobs + ind_jobs
 	power_supply = p_sup
@@ -799,7 +812,7 @@ func recalculate() -> void:
 	var inc_5g: int = int(roundf(bonus_5g * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	var inc_bus: int = int(roundf(bonus_bus * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	var inc_park: int = int(roundf(bonus_park * total_mult * ECONOMY_INCOME_MULTIPLIER))
-	monthly_income = inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park
+	monthly_income = int(roundf(float(inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park) * (1.0 + float(government_modifiers["income_pct"]) / 100.0)))
 
 	var up_roads: int = road_cnt * 950
 	var up_lots: int = lots.size() * 420
@@ -809,7 +822,7 @@ func recalculate() -> void:
 	var up_power_contract: int = CONTRACT_POWER_MONTHLY if power_contracted else 0
 	var up_water_contract: int = CONTRACT_WATER_MONTHLY if water_contracted else 0
 	var up_sewer_contract: int = CONTRACT_SEWER_MONTHLY if sewer_contracted else 0
-	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract + up_sewer_contract
+	monthly_upkeep = maxi(0, up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract + up_sewer_contract + int(government_modifiers["upkeep"]))
 
 	_budget_breakdown = {
 		"inc_res": inc_res,
@@ -827,6 +840,7 @@ func recalculate() -> void:
 		"up_power_contract": up_power_contract,
 		"up_water_contract": up_water_contract,
 		"up_sewer_contract": up_sewer_contract,
+		"up_government": int(government_modifiers["upkeep"]),
 	}
 
 	emit_snapshot()
@@ -838,6 +852,10 @@ func _advance_month() -> void:
 	funds += (monthly_income - monthly_upkeep)
 	if materials_prod > 0:
 		add_materials(materials_prod)
+	for good in INDUSTRIAL_GOODS.GOODS:
+		var kind: String = String(good["id"])
+		_goods_stock[kind] = mini(INDUSTRIAL_GOODS.STORAGE_LIMIT,
+				int(_goods_stock.get(kind, 0)) + int(_goods_production.get(kind, 0)))
 	month += 1
 	if month > 12:
 		month = 1
@@ -1034,6 +1052,89 @@ func _mission_metrics() -> Dictionary:
 	return metrics
 
 
+func get_goods_market() -> Array[Dictionary]:
+	var board: Array[Dictionary] = []
+	for good in INDUSTRIAL_GOODS.GOODS:
+		var item: Dictionary = good.duplicate()
+		var kind: String = String(item["id"])
+		item["stock"] = int(_goods_stock.get(kind, 0))
+		item["production"] = int(_goods_production.get(kind, 0))
+		board.append(item)
+	return board
+
+
+func get_goods_recipe(zone: String, tier: int) -> Dictionary:
+	return INDUSTRIAL_GOODS.recipe(zone, tier)
+
+
+func can_afford_goods(recipe: Dictionary) -> bool:
+	return INDUSTRIAL_GOODS.can_consume(_goods_stock, recipe)
+
+
+func spend_goods(recipe: Dictionary) -> bool:
+	if not can_afford_goods(recipe):
+		return false
+	for key in recipe.keys():
+		var kind: String = String(key)
+		_goods_stock[kind] = maxi(0, int(_goods_stock.get(kind, 0)) - int(recipe[key]))
+	emit_snapshot()
+	return true
+
+
+func trade_good(kind: String, amount: int) -> Dictionary:
+	var good: Dictionary = INDUSTRIAL_GOODS.lookup(kind)
+	if good.is_empty() or amount == 0 or absi(amount) > 100:
+		return {"ok": false, "reason": "Negociação inválida."}
+	var current: int = int(_goods_stock.get(kind, 0))
+	if amount > 0:
+		if current + amount > INDUSTRIAL_GOODS.STORAGE_LIMIT:
+			return {"ok": false, "reason": "Estoque cheio."}
+		var cost: int = amount * int(good["buy"])
+		if not can_afford(cost):
+			return {"ok": false, "reason": "Caixa insuficiente."}
+		funds -= cost
+		_goods_stock[kind] = current + amount
+	else:
+		var quantity: int = -amount
+		if quantity > current:
+			return {"ok": false, "reason": "Estoque insuficiente."}
+		_goods_stock[kind] = current - quantity
+		funds += quantity * int(good["sell"])
+	emit_snapshot()
+	return {"ok": true, "stock": int(_goods_stock[kind]), "funds": funds}
+
+
+func get_government_board() -> Array[Dictionary]:
+	var board: Array[Dictionary] = []
+	for raw in GOVERNMENT_POLICIES.DECISIONS:
+		var decision: Dictionary = raw.duplicate(true)
+		var id: String = String(decision["id"])
+		decision["choice"] = String(_government_choices.get(id, ""))
+		decision["unlocked"] = get_city_level() >= int(decision["level"])
+		board.append(decision)
+	return board
+
+
+func choose_government_policy(decision_id: String, option_id: String) -> Dictionary:
+	var policy: Dictionary = GOVERNMENT_POLICIES.find_decision(decision_id)
+	if policy.is_empty():
+		return {"ok": false, "reason": "Decisão inexistente."}
+	if _government_choices.has(decision_id):
+		return {"ok": false, "reason": "Esta decisão já foi tomada."}
+	if get_city_level() < int(policy["level"]):
+		return {"ok": false, "reason": "Desbloqueia no nível %d." % int(policy["level"])}
+	var option: Dictionary = GOVERNMENT_POLICIES.find_option(policy, option_id)
+	if option.is_empty():
+		return {"ok": false, "reason": "Opção inválida."}
+	var cost: int = int(option["cost"])
+	if not can_afford(cost):
+		return {"ok": false, "reason": "Caixa insuficiente: R$ %d." % cost}
+	_government_choices[decision_id] = option_id
+	funds -= cost
+	recalculate()
+	return {"ok": true, "cost": cost, "title": String(option["title"])}
+
+
 func get_mission_board() -> Array[Dictionary]:
 	return MISSION_CATALOG.evaluate(_mission_metrics(), _claimed_missions)
 
@@ -1069,6 +1170,8 @@ func get_save_state() -> Dictionary:
 		"tax_rate": tax_rate,
 		"reached_milestones": _reached_milestones.duplicate(),
 		"claimed_missions": _claimed_missions.duplicate(),
+		"goods_stock": _goods_stock.duplicate(),
+		"government_choices": _government_choices.duplicate(),
 		"utility_network": utility_network.save_state() if utility_network != null else {},
 	}
 
@@ -1084,6 +1187,9 @@ func apply_save_state(data: Dictionary) -> void:
 	if saved_ms is Array:
 		for item in saved_ms:
 			_reached_milestones.append(int(item))
+	_government_choices = GOVERNMENT_POLICIES.sanitized_choices(data.get("government_choices", {}) if data.get("government_choices", {}) is Dictionary else {})
+	var goods_saved = data.get("goods_stock", INDUSTRIAL_GOODS.START_STOCK)
+	_goods_stock = INDUSTRIAL_GOODS.sanitized_stock(goods_saved if goods_saved is Dictionary else INDUSTRIAL_GOODS.START_STOCK)
 	_claimed_missions.clear()
 	var saved_claims = data.get("claimed_missions", [])
 	if saved_claims is Array:
@@ -1116,6 +1222,9 @@ func get_snapshot() -> Dictionary:
 		"upkeep": monthly_upkeep,
 		"budget": _budget_breakdown.duplicate(true),
 		"service_counts": _service_counts.duplicate(true),
+		"goods_stock": _goods_stock.duplicate(),
+		"goods_production": _goods_production.duplicate(),
+		"government_choices": _government_choices.duplicate(),
 		"month": month,
 		"year": year,
 		"tax_rate": tax_rate,

@@ -457,6 +457,41 @@ func _tile_facade(data: Dictionary, parent_xf: Transform3D, key: String, n_dir: 
 		_emit_module(data, parent_xf, key, pos, yaw, Vector3(sx, sy, 1.0))
 
 
+func _build_residential_variety(data: Dictionary, style: int, tier: int) -> bool:
+	# Três tipologias para o primeiro nível; os níveis 2/3 migram
+	# para sobrados/apartamentos pelo sistema modular existente.
+	if tier != 1:
+		return false
+	var family: int = posmod(style, 6)
+	if family > 2:
+		return false
+	var xf := Transform3D.IDENTITY
+	var body := Color("#e4c8aa") if family == 0 else Color("#c3d8d1") if family == 1 else Color("#e5d5c4")
+	var trim := Color("#f1efe1") if family != 1 else Color("#445f68")
+	_emit_box(data, xf, Vector3(8.8, 0.26, 8.8), Vector3(0.0, 0.13, 0.0), Color("#aeb8ae"))
+	var length: float = 7.2 if family == 0 else 6.5 if family == 1 else 8.0
+	var width: float = 6.0 if family == 0 else 7.6 if family == 1 else 5.7
+	var h: float = 4.0 if family == 0 else 5.4 if family == 1 else 3.9
+	_emit_box(data, xf, Vector3(length, h, width), Vector3(0, h * 0.5 + 0.25, -0.6), body)
+	_emit_box(data, xf, Vector3(length + 0.4, 0.42, width + 0.6), Vector3(0, h + 0.48, -0.6), trim)
+	var door_x: float = -1.7 if family == 0 else 0.0 if family == 1 else 1.9
+	_emit_box(data, xf, Vector3(1.25, 2.25, 0.12), Vector3(door_x, 1.45, width * 0.5 - 0.55), Color("#4f626b"))
+	for side in [-1.0, 1.0]:
+		_emit_box(data, xf, Vector3(1.4, 1.3, 0.13),
+			Vector3(side * 2.4, 2.3, width * 0.5 - 0.53), Color("#6aa8ba"))
+		_emit_box(data, xf, Vector3(1.55, 0.14, 0.27),
+			Vector3(side * 2.4, 1.63, width * 0.5 - 0.47), trim)
+	if family == 0:
+		_emit_box(data, xf, Vector3(4.0, 0.23, 2.3), Vector3(-2.0, 3.25, 3.4), Color("#607f7a"))
+	elif family == 1:
+		_emit_box(data, xf, Vector3(2.5, 0.28, 2.0), Vector3(2.5, 3.55, 3.4), Color("#54717b"))
+		_emit_box(data, xf, Vector3(1.6, 1.4, 0.2), Vector3(2.5, 4.4, 3.45), Color("#6aa8ba"))
+	else:
+		_emit_box(data, xf, Vector3(2.4, 2.4, 2.4), Vector3(-2.35, 1.45, 3.3), body)
+	_emit_shadow(data, 9.8, 9.8)
+	return true
+
+
 func _build_modular_lot(data: Dictionary, style: int, zone: String, tier: int) -> bool:
 	if not _modular_templates.has("roof_4"):
 		return false
@@ -467,21 +502,21 @@ func _build_modular_lot(data: Dictionary, style: int, zone: String, tier: int) -
 	var cornice_key: String = _pick_key(["cornice_brick"], "")
 	var door_key: String = _pick_key(["door_1"], "")
 	var use_mansard := false
-	var floors: int = clampi(1 + tier + (style % 2), 2, 7)
+	var floors: int = clampi(1 + tier * 2 + posmod(style, 3), 2, 9)
 
 	if zone == "commercial":
 		ground_key = _pick_key(["wall_store_win", "wall_trim_win", "wall_store"], wall_key)
 		wall_key = _pick_key(["win_metal_full", "win_metal", "win_brick_curved"], wall_key)
 		cornice_key = _pick_key(["cornice_metal", "cornice_trim", "cornice_brick"], "")
 		door_key = _pick_key(["door_2", "door_1"], "")
-		floors = clampi(2 + tier * 2 + (style % 2), 3, 9)
+		floors = clampi(2 + tier * 2 + posmod(style, 3), 3, 11)
 	elif zone == "industrial":
 		ground_key = _pick_key(["wall_store", "win_brick"], wall_key)
 		wall_key = _pick_key(["win_metal", "win_brick_redwhite", "win_brick"], wall_key)
 		cornice_key = _pick_key(["cornice_metal", "cornice_brick"], "")
-		floors = clampi(1 + tier, 1, 3)
+		floors = clampi(1 + tier + posmod(style, 2), 2, 4)
 	else:
-		var variant := posmod(style, 3)
+		var variant := posmod(style + tier, 3)
 		if variant == 1:
 			wall_key = _pick_key(["win_brick_redwhite", "win_brick"], wall_key)
 			cornice_key = _pick_key(["cornice_trim", "cornice_brick"], "")
@@ -519,7 +554,7 @@ func _build_modular_lot(data: Dictionary, style: int, zone: String, tier: int) -
 		if use_mansard:
 			_tile_facade(data, container_xf, "roof_slate", n_dir, r_dir, half, base_y + total_wall_h + 0.15, yaw, 0.0)
 
-	var corner_col: Color = CORNER_COLORS[2 if zone == "commercial" else posmod(style, CORNER_COLORS.size())]
+	var corner_col: Color = CORNER_COLORS[posmod(style + tier * 3, CORNER_COLORS.size())]
 	for sx_raw in [-1.0, 1.0]:
 		var sx: float = float(sx_raw)
 		for sz_raw in [-1.0, 1.0]:
@@ -943,9 +978,11 @@ func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int
 			_build_park_lot(data, tier)
 			placed = true
 		_:
-			if zone == "commercial" and _prefab_templates.size() > 0 and tier >= 2 and style % 2 == 0:
+			if zone == "residential":
+				placed = _build_residential_variety(data, style, tier)
+			if not placed and zone == "commercial" and _prefab_templates.size() > 0 and tier >= 2 and style % 2 == 0:
 				placed = _add_prefab_model(data, _prefab_templates[posmod(style, _prefab_templates.size())], style, tier)
-			elif zone == "residential" and _prefab_templates.size() > 0 and style % 4 == 0:
+			elif not placed and zone == "residential" and _prefab_templates.size() > 0 and tier >= 2 and style % 5 == 0:
 				placed = _add_prefab_model(data, _prefab_templates[posmod(int(style / 4), _prefab_templates.size())], style, tier)
 			if not placed:
 				placed = _build_modular_lot(data, style, zone, tier)

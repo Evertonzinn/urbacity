@@ -445,6 +445,7 @@ func _build_budget_panel(root: Control) -> void:
 		["up_power_contract", "Contrato de energia"],
 		["up_water_contract", "Contrato de água"],
 		["up_sewer_contract", "Contrato de esgoto"],
+		["up_government", "Políticas públicas"],
 		["up_infra", "Torre 5G / Ônibus"],
 		["up_public", "Segurança / Ed. / Lazer"],
 	]:

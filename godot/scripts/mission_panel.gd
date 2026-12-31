@@ -1,110 +1,126 @@
 extends CanvasLayer
-## Painel de missões PC/Android. Não concede recompensas: emite intenção.
+## Diário do Prefeito — painel responsivo, focado em objetivos e recompensas.
 signal claim_requested(mission_id: String)
 
+const BG := Color("#101a27")
+const CARD := Color("#1c3040")
+const ACCENT := Color("#62d0aa")
+const MUTED := Color("#a7b7c7")
+const GOLD := Color("#e9c782")
 var _board: Array[Dictionary] = []
 var _future: Array[Dictionary] = []
 var _launcher: Button
 var _modal: Control
 var _list: VBoxContainer
-var _future_label: Label
-var _header_label: Label
+var _scroll: ScrollContainer
+var _header: Label
+var _counter: Label
+var _tabs: Dictionary = {}
+var _tab := "active"
+var _signature := ""
 
+func _style(bg: Color, border: Color = Color("#385467"), r: int = 12) -> StyleBoxFlat:
+	var x := StyleBoxFlat.new()
+	x.bg_color = bg
+	x.border_color = border
+	x.set_border_width_all(1)
+	x.set_corner_radius_all(r)
+	x.content_margin_left = 12.0
+	x.content_margin_right = 12.0
+	x.content_margin_top = 11.0
+	x.content_margin_bottom = 11.0
+	return x
 
-func _style(bg: Color, border: Color, radius: int = 9) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.border_color = border
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(radius)
-	style.content_margin_left = 12.0
-	style.content_margin_right = 12.0
-	style.content_margin_top = 9.0
-	style.content_margin_bottom = 9.0
-	return style
-
-
-func _label(value: String, font_size: int, color: Color) -> Label:
-	var lbl := Label.new()
-	lbl.text = value
-	lbl.add_theme_font_size_override("font_size", font_size)
-	lbl.add_theme_color_override("font_color", color)
-	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	return lbl
-
+func _label(t: String, px: int = 12, color: Color = Color.WHITE) -> Label:
+	var x := Label.new()
+	x.text = t
+	x.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	x.add_theme_font_size_override("font_size", px)
+	x.add_theme_color_override("font_color", color)
+	return x
 
 func _ready() -> void:
 	layer = 30
-	var root_control := Control.new()
-	root_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(root_control)
+	var root_ui := Control.new()
+	root_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root_ui)
 
 	_launcher = Button.new()
-	_launcher.text = "Missões [J]"
-	_launcher.position = Vector2(18.0, 96.0)
-	_launcher.custom_minimum_size = Vector2(132.0, 34.0)
-	_launcher.add_theme_stylebox_override("normal", _style(Color("#10222c"), Color("#428f91")))
-	_launcher.add_theme_stylebox_override("hover", _style(Color("#1b3641"), Color("#75b7b1")))
-	_launcher.add_theme_color_override("font_color", Color("#edf8ef"))
-	_launcher.add_theme_font_size_override("font_size", 12)
+	_launcher.text = "Diário [J]"
+	_launcher.position = Vector2(18, 96)
+	_launcher.custom_minimum_size = Vector2(142, 36)
+	_launcher.add_theme_stylebox_override("normal", _style(BG, ACCENT, 9))
+	_launcher.add_theme_color_override("font_color", Color("#f0fbf7"))
 	_launcher.pressed.connect(toggle_panel)
-	root_control.add_child(_launcher)
+	root_ui.add_child(_launcher)
 
 	_modal = Control.new()
 	_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal.mouse_filter = Control.MOUSE_FILTER_STOP
 	_modal.visible = false
-	root_control.add_child(_modal)
+	root_ui.add_child(_modal)
+	var shadow := ColorRect.new()
+	shadow.color = Color(0.01, 0.02, 0.03, 0.83)
+	shadow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shadow.mouse_filter = Control.MOUSE_FILTER_STOP
+	_modal.add_child(shadow)
 
-	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.015, 0.025, 0.04, 0.72)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
-	_modal.add_child(backdrop)
-
-	var centered := CenterContainer.new()
-	centered.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	centered.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_modal.add_child(centered)
-
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_modal.add_child(center)
 	var panel := PanelContainer.new()
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	panel.custom_minimum_size = Vector2(minf(640.0, maxf(260.0, viewport_size.x - 24.0)),
-		minf(520.0, maxf(250.0, viewport_size.y - 24.0)))
-	panel.add_theme_stylebox_override("panel", _style(Color("#14212c"), Color("#4c7782"), 12))
-	centered.add_child(panel)
+	var size: Vector2 = get_viewport().get_visible_rect().size
+	panel.custom_minimum_size = Vector2(minf(820.0, maxf(280.0, size.x - 20)),
+			minf(625.0, maxf(260.0, size.y - 20)))
+	panel.add_theme_stylebox_override("panel", _style(BG, Color("#466479"), 14))
+	center.add_child(panel)
 
 	var layout := VBoxContainer.new()
-	layout.add_theme_constant_override("separation", 7)
+	layout.add_theme_constant_override("separation", 10)
 	panel.add_child(layout)
-
 	var heading := HBoxContainer.new()
 	layout.add_child(heading)
-	_header_label = _label("MISSÕES DA CIDADE", 17, Color("#f0f6f5"))
-	_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	heading.add_child(_header_label)
+	var titles := VBoxContainer.new()
+	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(titles)
+	titles.add_child(_label("URBARYS / PROGRESSÃO", 10, ACCENT))
+	_header = _label("Diário do Prefeito", 23)
+	titles.add_child(_header)
+	_counter = _label("", 11, MUTED)
+	titles.add_child(_counter)
 	var close := Button.new()
-	close.text = "Fechar [Esc]"
+	close.text = "Fechar ×"
 	close.pressed.connect(toggle_panel)
 	heading.add_child(close)
 
-	layout.add_child(_label("Objetivos concluídos liberam recompensas únicas. Só prédios operacionais contam.", 11, Color("#a4bfc7")))
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	layout.add_child(scroll)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	layout.add_child(tabs)
+	for item in [
+		{"id": "active", "title": "Em andamento"},
+		{"id": "claimed", "title": "Concluídas"},
+		{"id": "future", "title": "Desbloqueios"}
+	]:
+		var tab_button := Button.new()
+		tab_button.text = String(item["title"])
+		tab_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab_button.pressed.connect(_select_tab.bind(String(item["id"])))
+		tabs.add_child(tab_button)
+		_tabs[String(item["id"])] = tab_button
+
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	layout.add_child(_scroll)
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 5)
-	scroll.add_child(_list)
-	var separator := HSeparator.new()
-	layout.add_child(separator)
-	layout.add_child(_label("INFRAESTRUTURA FUTURA — PRÉ-REQUISITOS", 11, Color("#e7c18c")))
-	_future_label = _label("", 11, Color("#b5cbd0"))
-	layout.add_child(_future_label)
+	_list.add_theme_constant_override("separation", 9)
+	_scroll.add_child(_list)
+	layout.add_child(_label("Recompensas únicas • progresso salvo localmente • obras só contam após conclusão.", 10, MUTED))
 	_refresh_launcher()
-
+	_refresh_tabs()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -112,20 +128,37 @@ func _unhandled_input(event: InputEvent) -> void:
 			toggle_panel()
 			get_viewport().set_input_as_handled()
 
-
 func toggle_panel() -> void:
 	_modal.visible = not _modal.visible
 	if _modal.visible:
-		_render_board()
+		_render()
 
+func _select_tab(next: String) -> void:
+	if _tab == next:
+		return
+	_tab = next
+	_refresh_tabs()
+	_render()
+	_scroll.scroll_vertical = 0
+
+func _refresh_tabs() -> void:
+	for name in _tabs:
+		var button: Button = _tabs[name]
+		button.add_theme_stylebox_override("normal",
+			_style(Color("#214438") if name == _tab else CARD,
+			ACCENT if name == _tab else Color("#40566a"), 8))
+		button.add_theme_color_override("font_color",
+			Color.WHITE if name == _tab else MUTED)
 
 func update_board(board: Array[Dictionary], future: Array[Dictionary]) -> void:
 	_board = board
 	_future = future
 	_refresh_launcher()
-	if _modal != null and _modal.visible:
-		_render_board()
-
+	var signature := JSON.stringify([board, future])
+	if signature != _signature:
+		_signature = signature
+		if _modal != null and _modal.visible:
+			_render()
 
 func _refresh_launcher() -> void:
 	if _launcher == null:
@@ -134,67 +167,92 @@ func _refresh_launcher() -> void:
 	for mission in _board:
 		if String(mission["state"]) == "ready":
 			ready += 1
-	_launcher.text = "Missões [J]" if ready == 0 else "Missões [J] • %d" % ready
+	_launcher.text = "Diário [J]" if ready == 0 else "Diário [J] • %d" % ready
 
-
-func _render_board() -> void:
-	if _list == null:
-		return
+func _clear() -> void:
 	for child in _list.get_children():
 		_list.remove_child(child)
 		child.queue_free()
-	var claimed_count := 0
+
+func _render() -> void:
+	if _list == null:
+		return
+	_clear()
+	var done := 0
 	for mission in _board:
 		if String(mission["state"]) == "claimed":
-			claimed_count += 1
-	_header_label.text = "MISSÕES DA CIDADE • %d/%d" % [claimed_count, _board.size()]
+			done += 1
+	_counter.text = "%d de %d missões concluídas  •  %d capítulos" % [done, _board.size(), 4]
+	if _tab == "future":
+		_render_future()
+		return
+	var shown := 0
 	for mission in _board:
-		_add_mission_row(mission)
-	var future_text := ""
-	for feature in _future:
-		var met: bool = bool(feature["requirements_met"])
-		var state := "requisitos atendidos; em desenvolvimento" if met else "requisitos pendentes"
-		future_text += "%s: %s\n%s\n" % [String(feature["title"]), state, String(feature["detail"])]
-	_future_label.text = future_text.strip_edges()
+		var state: String = String(mission["state"])
+		if (_tab == "claimed" and state != "claimed") or (_tab == "active" and state == "claimed"):
+			continue
+		shown += 1
+		_render_mission(mission)
+	if shown == 0:
+		_list.add_child(_label("Nenhuma missão nesta categoria.", 14, MUTED))
 
-
-func _add_mission_row(mission: Dictionary) -> void:
+func _render_mission(mission: Dictionary) -> void:
 	var state: String = String(mission["state"])
-	var edge: Color = Color("#487169") if state == "claimed" else Color("#579b75") if state == "ready" else Color("#46596a")
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _style(Color("#1c2a35"), edge, 7))
-	_list.add_child(panel)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 9)
-	panel.add_child(row)
-	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 2)
-	row.add_child(left)
-	var tag: String = "RESGATADA" if state == "claimed" else "PRONTA" if state == "ready" else "BLOQUEADA" if state == "locked" else "EM ANDAMENTO"
-	left.add_child(_label("CAPÍTULO %d  •  %s  •  %s" % [int(mission["chapter"]), String(mission["title"]), tag],
-		12, Color("#8be6b2") if state == "ready" else Color("#d6e3e5")))
-	left.add_child(_label(String(mission["desc"]), 10, Color("#b5c6c9")))
-	var summary: String = ""
+	var active: bool = state == "ready"
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", _style(CARD,
+			ACCENT if active else Color("#3a6470") if state == "claimed" else Color("#354858")))
+	_list.add_child(frame)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 5)
+	frame.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var texts := VBoxContainer.new()
+	texts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(texts)
+	texts.add_child(_label("CAPÍTULO %d  •  %s" % [int(mission["chapter"]),
+			"PRONTA" if active else "CONCLUÍDA" if state == "claimed" else "BLOQUEADA" if state == "locked" else "EM ANDAMENTO"], 10, ACCENT if active else MUTED))
+	texts.add_child(_label(String(mission["title"]), 16))
+	var reward := int(mission["reward"])
+	head.add_child(_label("+R$ %d" % reward, 12, GOLD))
+	v.add_child(_label(String(mission["desc"]), 12, MUTED))
 	var goals: Array = mission["progress"]
 	for goal in goals:
-		if not summary.is_empty():
-			summary += "  |  "
-		summary += "%s %d/%d" % [String(goal["label"]), int(goal["current"]), int(goal["target"])]
-	if state == "locked":
-		summary = "Complete as missões anteriores.  " + summary
-	left.add_child(_label(summary, 10, Color("#89b7c5")))
-	var reward_k: int = int(mission["reward"]) / 1000
-	if state == "ready":
-		var claim_btn := Button.new()
-		claim_btn.text = "Resgatar\nR$ %d mil" % reward_k
-		claim_btn.custom_minimum_size = Vector2(110.0, 52.0)
-		claim_btn.pressed.connect(_claim.bind(String(mission["id"])))
-		row.add_child(claim_btn)
-	else:
-		var reward_lbl := _label("R$ %d mil" % reward_k, 10, Color("#b6a77f"))
-		row.add_child(reward_lbl)
+		var value: int = int(goal["current"])
+		var target: int = maxi(int(goal["target"]), 1)
+		var line := HBoxContainer.new()
+		v.add_child(line)
+		var caption := _label(String(goal["label"]), 11, MUTED)
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(caption)
+		line.add_child(_label("%d / %d" % [mini(value, target), target], 11))
+		var progress := ProgressBar.new()
+		progress.custom_minimum_size.y = 8
+		progress.max_value = target
+		progress.value = mini(value, target)
+		progress.show_percentage = false
+		v.add_child(progress)
+	if active:
+		var claim := Button.new()
+		claim.text = "Resgatar recompensa  •  R$ %d" % reward
+		claim.custom_minimum_size.y = 38
+		claim.pressed.connect(_claim.bind(String(mission["id"])))
+		v.add_child(claim)
+	elif state == "locked":
+		v.add_child(_label("Conclua os objetivos anteriores para desbloquear.", 10, GOLD))
 
+func _render_future() -> void:
+	for future in _future:
+		var panel := PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", _style(CARD, Color("#7a6547")))
+		_list.add_child(panel)
+		var v := VBoxContainer.new()
+		panel.add_child(v)
+		v.add_child(_label("EM DESENVOLVIMENTO  •  " + String(future["title"]), 15, GOLD))
+		v.add_child(_label(String(future["detail"]), 12, MUTED))
+		v.add_child(_label("Requisitos atendidos" if bool(future["requirements_met"]) else "Requisitos pendentes", 11, ACCENT if bool(future["requirements_met"]) else MUTED))
+	_list.add_child(_label("Esses itens ainda não são construíveis. O painel apresenta somente a progressão prevista.", 11, MUTED))
 
 func _claim(mission_id: String) -> void:
 	claim_requested.emit(mission_id)

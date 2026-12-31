@@ -87,7 +87,13 @@ const FUTURE_FEATURES := [
 		"detail": "Requer nível 4, Plano de Avenidas e R$ 120 mil em caixa."},
 	{"id": "metro", "title": "Metrô subterrâneo", "min_level": 6,
 		"mission": "metro_preparation", "funds": 400000,
-		"detail": "Requer nível 6, Plano do Metrô e R$ 400 mil em caixa."}
+		"detail": "Requer nível 6, Plano do Metrô e R$ 400 mil em caixa."},
+	{"id": "regional_airport", "title": "Aeroporto regional", "min_level": 7,
+		"mission": "metro_preparation", "funds": 900000,
+		"detail": "Projeto futuro: expansão territorial, nível 7, plano de logística e R$ 900 mil."},
+	{"id": "international_airport", "title": "Aeroporto internacional", "min_level": 10,
+		"mission": "metro_preparation", "funds": 3000000,
+		"detail": "Projeto futuro: mapa maior, terminal de cargas, nível 10 e R$ 3 milhões."}
 ]
 
 

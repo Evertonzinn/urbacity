@@ -27,6 +27,8 @@ const SAVE_CODEC = preload("res://scripts/city_save_codec.gd")
 const TOAST_SCRIPT = preload("res://scripts/toast_overlay.gd")
 const COVERAGE_SCRIPT = preload("res://scripts/coverage_overlay.gd")
 const MISSION_PANEL_SCRIPT = preload("res://scripts/mission_panel.gd")
+const GOVERNMENT_PANEL_SCRIPT = preload("res://scripts/government_panel.gd")
+const INDUSTRIAL_MARKET_SCRIPT = preload("res://scripts/industrial_market_panel.gd")
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
@@ -82,6 +84,8 @@ var utility_network
 var sim
 var hud
 var mission_ui
+var government_ui
+var goods_ui
 var audio
 var fx_text
 
@@ -224,6 +228,16 @@ func _ready() -> void:
 	add_child(mission_ui)
 	mission_ui.claim_requested.connect(_on_mission_claim_requested)
 
+	government_ui = GOVERNMENT_PANEL_SCRIPT.new()
+	government_ui.name = "GovernmentPanel"
+	add_child(government_ui)
+	government_ui.decision_requested.connect(_on_government_decision_requested)
+
+	goods_ui = INDUSTRIAL_MARKET_SCRIPT.new()
+	goods_ui.name = "IndustrialMarket"
+	add_child(goods_ui)
+	goods_ui.trade_requested.connect(_on_industrial_trade_requested)
+
 	sim = CITY_SIM_SCRIPT.new()
 	sim.name = "CitySim"
 	sim.buildings = houses
@@ -328,6 +342,26 @@ func _toggle_mute() -> void:
 	_audio_muted = audio.toggle_mute()
 	sim.emit_snapshot()
 	hud.set_status("Áudio mutado [M]." if _audio_muted else "Áudio ativado [M].")
+
+
+func _on_industrial_trade_requested(kind: String, amount: int) -> void:
+	var result: Dictionary = sim.trade_good(kind, amount)
+	if not bool(result.get("ok", false)):
+		hud.set_status(String(result.get("reason", "Negociação indisponível.")))
+		audio.play("error", 0.02, -3.0)
+	else:
+		hud.set_status("Mercado de materiais: %s %d unidades." % [
+			"compradas" if amount > 0 else "vendidas", absi(amount)])
+
+
+func _on_government_decision_requested(decision_id: String, option_id: String) -> void:
+	var result: Dictionary = sim.choose_government_policy(decision_id, option_id)
+	if bool(result.get("ok", false)):
+		_show_toast("DECISÃO GOVERNAMENTAL", String(result["title"]), Color("#e1c183"))
+		hud.set_status("Política aprovada: %s (R$ %d)." % [String(result["title"]), int(result["cost"])])
+	else:
+		hud.set_status(String(result.get("reason", "Decisão indisponível.")))
+		audio.play("error", 0.02, -3.0)
 
 
 func _on_mission_claim_requested(mission_id: String) -> void:
@@ -996,6 +1030,10 @@ func _on_sim_updated(snap: Dictionary) -> void:
 		hud.update_simulation(snap, String(TIME_PRESETS[_time_index]["name"]), _high_quality, _xray_active, _audio_muted)
 	if mission_ui != null and sim != null:
 		mission_ui.update_board(sim.get_mission_board(), sim.get_future_plans())
+	if government_ui != null and sim != null:
+		government_ui.update_board(sim.get_government_board())
+	if goods_ui != null and sim != null:
+		goods_ui.update_market(sim.get_goods_market())
 
 
 func _on_tool_changed(tool: String) -> void:
@@ -1027,6 +1065,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 	if current_tool in BUILD_TOOLS:
 		var cost: int = sim.get_zone_cost(current_tool)
 		var mat_cost: int = sim.get_material_cost(current_tool)
+		var goods_recipe: Dictionary = sim.get_goods_recipe(current_tool, 1)
 		var unlock: Dictionary = sim.get_build_unlock(current_tool)
 		if not bool(unlock["ok"]):
 			hud.set_status(String(unlock["reason"]))
@@ -1051,12 +1090,16 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		elif not sim.can_afford_materials(mat_cost):
 			hud.set_status("Materiais insuficientes (precisa de %dt — use uma Fábrica ou Depósito)." % mat_cost)
 			audio.play("error", 0.02, -3.0)
+		elif not sim.can_afford_goods(goods_recipe):
+			hud.set_status("Faltam materiais específicos. Abra Mercado [I] para comprar madeira, concreto ou aço.")
+			audio.play("error", 0.02, -3.0)
 		else:
 			var yaw: float = houses.facade_heading_at(raw)
 			if houses.add_house(raw, houses.house_count, true, current_tool, 1, true):
 				sim.spend(cost)
 				if mat_cost > 0:
 					sim.spend_materials(mat_cost)
+				sim.spend_goods(goods_recipe)
 				vegetation.clear_area(Vector2(raw.x, raw.z), 9.0)
 				neighborhood_details.rebuild()
 				_rebuild_coverage_overlay()
@@ -1369,12 +1412,17 @@ func _on_upgrade_requested(lot_index: int) -> void:
 		return
 	var cost: int = sim.get_upgrade_cost(zone, tier)
 	var mat_cost: int = sim.get_upgrade_material_cost(zone, tier)
+	var goods_recipe: Dictionary = sim.get_goods_recipe(zone, tier + 1)
 	if not sim.can_afford(cost):
 		hud.set_status("Caixa insuficiente para evoluir (R$ %d mil)." % int(cost / 1000))
 		audio.play("error", 0.02, -3.0)
 		return
 	if not sim.can_afford_materials(mat_cost):
 		hud.set_status("Materiais insuficientes para evoluir (precisa de %dt)." % mat_cost)
+		audio.play("error", 0.02, -3.0)
+		return
+	if not sim.can_afford_goods(goods_recipe):
+		hud.set_status("Evolução requer madeira, concreto ou aço. Abra Mercado [I].")
 		audio.play("error", 0.02, -3.0)
 		return
 
@@ -1393,6 +1441,7 @@ func _on_upgrade_requested(lot_index: int) -> void:
 		sim.spend(cost)
 		if mat_cost > 0:
 			sim.spend_materials(mat_cost)
+		sim.spend_goods(goods_recipe)
 		_rebuild_coverage_overlay()
 		var updated_lots: Array[Dictionary] = houses.get_lots()
 		if lot_index < updated_lots.size():

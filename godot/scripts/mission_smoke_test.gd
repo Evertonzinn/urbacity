@@ -51,7 +51,7 @@ func _run() -> void:
 		_fail("Catálogo aceitou missão desconhecida")
 		return
 	var future: Array[Dictionary] = CATALOG.future_features(fixture, claimed)
-	if future.size() != 2 or bool(future[0]["implemented"]) or bool(future[1]["implemented"]):
+	if future.size() != 4 or bool(future[0]["implemented"]) or bool(future[1]["implemented"]) or bool(future[2]["implemented"]) or bool(future[3]["implemented"]):
 		_fail("Avenidas e metrô não devem ser declarados construíveis")
 		return
 	if bool(future[0]["requirements_met"]) or bool(future[1]["requirements_met"]):
