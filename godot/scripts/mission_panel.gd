@@ -54,6 +54,7 @@ func _ready() -> void:
 	_launcher.add_theme_color_override("font_color", Color("#f0fbf7"))
 	_launcher.pressed.connect(toggle_panel)
 	root_ui.add_child(_launcher)
+	_launcher.visible = get_viewport().get_visible_rect().size.x < 1000.0 or get_viewport().get_visible_rect().size.y < 580.0
 
 	_modal = Control.new()
 	_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

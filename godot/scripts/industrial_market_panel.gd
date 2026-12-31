@@ -26,6 +26,7 @@ func _ready() -> void:
 	button.custom_minimum_size = Vector2(142, 35)
 	button.pressed.connect(toggle)
 	root_ui.add_child(button)
+	button.visible = get_viewport().get_visible_rect().size.x < 1000.0 or get_viewport().get_visible_rect().size.y < 580.0
 	_dialog = Control.new()
 	_dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_dialog.mouse_filter = Control.MOUSE_FILTER_STOP

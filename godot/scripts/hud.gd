@@ -22,14 +22,18 @@ signal sell_materials_requested(qty: int)
 signal dispatch_incident_requested(incident_id: int)
 signal tax_rate_changed(rate: int)
 signal coverage_overlay_requested(overlay_mode: String)
+signal missions_requested()
+signal government_requested()
+signal industrial_market_requested()
 
-const COL_PANEL_BG := Color(0.055, 0.082, 0.118, 0.88)
-const COL_SUBMENU_BG := Color(0.062, 0.094, 0.135, 0.94)
-const COL_BORDER := Color(0.36, 0.52, 0.66, 0.34)
-const COL_BTN_BG := Color(0.11, 0.16, 0.22, 0.82)
+const CITY_COMMAND_SCRIPT = preload("res://scripts/city_command_dashboard.gd")
+const COL_PANEL_BG := Color(0.028, 0.074, 0.096, 0.93)
+const COL_SUBMENU_BG := Color(0.037, 0.107, 0.132, 0.97)
+const COL_BORDER := Color(0.16, 0.72, 0.62, 0.58)
+const COL_BTN_BG := Color(0.06, 0.16, 0.20, 0.94)
 const COL_BTN_HOVER := Color(0.16, 0.24, 0.32, 0.96)
 const COL_BTN_BORDER := Color(0.38, 0.54, 0.68, 0.28)
-const COL_ACTIVE_BG := Color(0.10, 0.30, 0.32, 0.96)
+const COL_ACTIVE_BG := Color(0.035, 0.31, 0.29, 0.98)
 const COL_ACTIVE_BORDER := Color(0.22, 0.84, 0.64, 0.92)
 const COL_DANGER_BG := Color(0.38, 0.12, 0.13, 0.96)
 const COL_DANGER_BORDER := Color(0.95, 0.36, 0.34, 0.94)
@@ -94,6 +98,7 @@ const SERVICE_BAR_DEFS := [
 	{"key": "park_pct", "zone": "park", "label": "Lazer (Parques)", "color": Color("#56cf6e")},
 ]
 
+var _command_ui
 var _status: Label
 var _fps: Label
 var _pop_lbl: Label
@@ -194,6 +199,12 @@ func _ready() -> void:
 	add_child(root)
 
 	_build_top_bar(root)
+	_command_ui = CITY_COMMAND_SCRIPT.new()
+	_command_ui.name = "CityCommandDashboard"
+	_command_ui.missions_requested.connect(func() -> void: missions_requested.emit())
+	_command_ui.government_requested.connect(func() -> void: government_requested.emit())
+	_command_ui.market_requested.connect(func() -> void: industrial_market_requested.emit())
+	root.add_child(_command_ui)
 	_build_alerts_stack(root)
 	_build_budget_panel(root)
 	_build_bottom_dock(root)
@@ -338,9 +349,26 @@ func _build_top_bar(root: Control) -> void:
 	row.add_theme_constant_override("separation", 7)
 	header.add_child(row)
 
-	var brand := _make_label(row, "URBARYS", 14, Color("#f4f9fd"))
-	brand.custom_minimum_size = Vector2(66, 0)
+	var brand := _make_label(row, "▥ URBARYS", 15, Color("#f1cd7c"))
+	brand.custom_minimum_size = Vector2(104, 0)
 	row.add_child(_make_vsep(18.0))
+	var viewport_w: float = get_viewport().get_visible_rect().size.x
+	if viewport_w >= 1600.0:
+		for nav in [
+			["⌖ Mapa", "inspect"],
+			["☑ Missões", "missions"],
+			["▥ Cidade", "city"],
+			["◉ Economia", "budget"],
+			["▤ Governo", "government"]
+		]:
+			var destination: String = String(nav[1])
+			var nav_btn := _make_text_btn(row, String(nav[0]), Vector2(82, 27), 11,
+					_on_top_nav.bind(destination))
+			_apply_btn_style(nav_btn, _style_compact_norm, _style_compact_hov, Color("#e4f1ef"))
+		row.add_child(_make_vsep(18.0))
+	elif viewport_w >= 1300.0:
+		var nav_m := _make_text_btn(row, "Missões [J]", Vector2(88, 26), 11, missions_requested.emit)
+		_apply_btn_style(nav_m, _style_compact_norm, _style_compact_hov, Color("#78e3bf"))
 
 	_pop_lbl = _make_label(row, "Pop 0", 11, COL_TEXT)
 	_emp_lbl = _make_label(row, "Emp 0", 11, Color("#b9d2e2"))
@@ -373,16 +401,18 @@ func _build_top_bar(root: Control) -> void:
 	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 
-func _build_alerts_stack(root: Control) -> void:
-	_alerts_box = VBoxContainer.new()
-	_alerts_box.name = "AlertsBox"
-	_alerts_box.anchor_left = 0.0
-	_alerts_box.anchor_top = 0.0
-	_alerts_box.offset_left = 12.0
-	_alerts_box.offset_top = 58.0
-	_alerts_box.add_theme_constant_override("separation", 6)
-	_alerts_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_alerts_box)
+func _on_top_nav(destination: String) -> void:
+	match destination:
+		"inspect": select_tool("inspect")
+		"missions": missions_requested.emit()
+		"city": select_tool("inspect")
+		"budget": toggle_budget_panel()
+		"government": government_requested.emit()
+
+
+func _build_alerts_stack(_root: Control) -> void:
+	# Alertas apresentados no painel de comando; nao cobrem a cidade.
+	_alerts_box = null
 
 
 func _build_budget_panel(root: Control) -> void:
@@ -789,7 +819,7 @@ func _build_bottom_dock(root: Control) -> void:
 
 	dock_row.add_child(_make_vsep(36.0))
 
-	var inspect_btn := _make_text_btn(dock_row, "Explorar [1]", Vector2(82, 38), 11, func() -> void: _select("inspect"))
+	var inspect_btn := _make_text_btn(dock_row, "⌖ Explorar", Vector2(82, 38), 11, func() -> void: _select("inspect"))
 	_tool_btns["inspect"] = inspect_btn
 
 	_add_cat_button(dock_row, "roads", "Vias", 58.0)
@@ -797,6 +827,9 @@ func _build_bottom_dock(root: Control) -> void:
 	_add_cat_button(dock_row, "industry", "Materiais", 84.0)
 	_add_cat_button(dock_row, "networks", "Redes", 64.0)
 	_add_cat_button(dock_row, "services", "Serviços", 78.0)
+	if get_viewport().get_visible_rect().size.x >= 1370.0:
+		var gov_btn := _make_text_btn(dock_row, "▥ Governo", Vector2(88, 38), 11, government_requested.emit)
+		_apply_btn_style(gov_btn, _style_compact_norm, _style_compact_hov, Color("#e5c987"))
 	_add_cat_button(dock_row, "layers", "Camadas", 80.0)
 
 	var expand_btn := _make_text_btn(dock_row, "Áreas [7]", Vector2(72, 38), 11, func() -> void: _select("expand"))
@@ -816,7 +849,7 @@ func _build_bottom_dock(root: Control) -> void:
 	_net_lbl = _make_label(cash_box, "+0", 11, COL_GOOD)
 	_net_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-	var bulldoze_btn := _make_text_btn(dock_row, "Demolir [6]", Vector2(80, 38), 11, func() -> void: _select("bulldoze"))
+	var bulldoze_btn := _make_text_btn(dock_row, "⌫ Demolir", Vector2(80, 38), 11, func() -> void: _select("bulldoze"))
 	_tool_btns["bulldoze"] = bulldoze_btn
 
 
@@ -920,9 +953,9 @@ func _build_inspector(root: Control) -> void:
 	_inspector_panel.anchor_top = 0.0
 	_inspector_panel.anchor_bottom = 0.0
 	_inspector_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_inspector_panel.offset_left = -324.0
+	_inspector_panel.offset_left = -325.0
 	_inspector_panel.offset_right = -12.0
-	_inspector_panel.offset_top = 58.0
+	_inspector_panel.offset_top = 62.0
 	_inspector_panel.visible = false
 	_inspector_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_SUBMENU_BG, Color(0.26, 0.72, 0.62, 0.48), 10, 14, 12))
 	root.add_child(_inspector_panel)
@@ -1010,7 +1043,12 @@ func _build_camera_controls(root: Control) -> void:
 	cam_panel.offset_right = -12.0
 	cam_panel.offset_top = -170.0
 	cam_panel.offset_bottom = -12.0
-	cam_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.082, 0.118, 0.78), COL_BORDER, 10, 5, 5))
+	if get_viewport().get_visible_rect().size.x >= 1330.0 and get_viewport().get_visible_rect().size.y >= 720.0:
+		cam_panel.offset_left = -305.0
+		cam_panel.offset_right = -262.0
+		cam_panel.offset_top = -270.0
+		cam_panel.offset_bottom = -95.0
+	cam_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.082, 0.118, 0.89), COL_BORDER, 10, 5, 5))
 	root.add_child(cam_panel)
 
 	var actions := VBoxContainer.new()
@@ -1139,12 +1177,24 @@ func _select(tool: String) -> void:
 	tool_changed.emit(tool)
 
 
+func update_mission_preview(board: Array[Dictionary]) -> void:
+	if _command_ui != null:
+		_command_ui.update_missions(board)
+
+
+func update_city_minimap(profiles: Array[Dictionary], lots: Array[Dictionary]) -> void:
+	if _command_ui != null:
+		_command_ui.update_minimap(profiles, lots)
+
+
 func set_status(message: String) -> void:
 	if _status != null:
 		_status.text = message
 
 
 func update_incidents(incidents: Array[Dictionary]) -> void:
+	if _command_ui != null:
+		_command_ui.update_incidents(incidents)
 	if _alerts_box == null:
 		return
 	for child in _alerts_box.get_children():
@@ -1182,6 +1232,8 @@ func update_incidents(incidents: Array[Dictionary]) -> void:
 
 
 func update_simulation(snap: Dictionary, time_label: String, high_quality: bool, xray: bool, audio_muted: bool = false) -> void:
+	if _command_ui != null:
+		_command_ui.update_city(snap)
 	if _pop_lbl != null:
 		_pop_lbl.text = "Pop %d • Nv%d" % [int(snap.get("population", 0)), int(snap.get("city_level", 1))]
 	if _emp_lbl != null:

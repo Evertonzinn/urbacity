@@ -40,6 +40,7 @@ func _ready() -> void:
 	opener.add_theme_stylebox_override("normal", _style(Color("#14242c"), Color("#bf995b")))
 	opener.pressed.connect(toggle)
 	root_ui.add_child(opener)
+	opener.visible = get_viewport().get_visible_rect().size.x < 1000.0 or get_viewport().get_visible_rect().size.y < 580.0
 	_panel = Control.new()
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP

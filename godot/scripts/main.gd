@@ -99,6 +99,8 @@ var _inspected_lot_idx := -1
 var _inspected_node_name := ""
 var _sim_speed := 1.0
 var _sim_paused := false
+var _dashboard_last_road_count := -1
+var _dashboard_last_lot_count := -1
 var _audio_ready := false
 var _audio_muted := false
 
@@ -270,6 +272,9 @@ func _ready() -> void:
 	hud.dispatch_incident_requested.connect(_on_dispatch_incident_requested)
 	hud.tax_rate_changed.connect(_on_tax_rate_changed)
 	hud.coverage_overlay_requested.connect(_on_coverage_overlay_requested)
+	hud.missions_requested.connect(mission_ui.toggle_panel)
+	hud.government_requested.connect(government_ui.toggle)
+	hud.industrial_market_requested.connect(goods_ui.toggle)
 
 	_apply_quality_preset(false)
 	sim.recalculate()
@@ -1029,7 +1034,17 @@ func _on_sim_updated(snap: Dictionary) -> void:
 	if hud != null:
 		hud.update_simulation(snap, String(TIME_PRESETS[_time_index]["name"]), _high_quality, _xray_active, _audio_muted)
 	if mission_ui != null and sim != null:
-		mission_ui.update_board(sim.get_mission_board(), sim.get_future_plans())
+		var board: Array[Dictionary] = sim.get_mission_board()
+		mission_ui.update_board(board, sim.get_future_plans())
+		if hud != null:
+			hud.update_mission_preview(board)
+	if hud != null and roads != null and houses != null:
+		var road_count: int = int(roads.road_count)
+		var lot_count: int = int(houses.house_count)
+		if road_count != _dashboard_last_road_count or lot_count != _dashboard_last_lot_count:
+			_dashboard_last_road_count = road_count
+			_dashboard_last_lot_count = lot_count
+			hud.update_city_minimap(roads.get_profiles(), houses.get_lots())
 	if government_ui != null and sim != null:
 		government_ui.update_board(sim.get_government_board())
 	if goods_ui != null and sim != null:
@@ -1614,6 +1629,8 @@ func _load_city() -> void:
 	urban_props.rebuild()
 	traffic.rebuild()
 	utility_network.sync_roads()
+	_dashboard_last_road_count = -1
+	_dashboard_last_lot_count = -1
 	sim.apply_save_state(parsed.get("sim", {}))
 	if _xray_active:
 		underground.rebuild()
