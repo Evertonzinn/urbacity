@@ -51,6 +51,10 @@ const TOOL_CATEGORY := {
 	"materials_depot": "industry",
 	"power_plant": "industry",
 	"water_plant": "industry",
+	"sewage_plant": "networks",
+	"power_line": "networks",
+	"water_pipe": "networks",
+	"sewer_pipe": "networks",
 	"telecom_5g": "industry",
 	"police": "services",
 	"fire_station": "services",
@@ -63,6 +67,7 @@ const MENU_TITLES := {
 	"roads": "VIAS E TRANSPORTE",
 	"zones": "ZONEAMENTO R / C / I",
 	"industry": "MATERIAIS, ENERGIA E 5G",
+	"networks": "REDES URBANAS — ENERGIA, ÁGUA E ESGOTO",
 	"services": "SERVIÇOS PÚBLICOS E LAZER",
 	"layers": "CAMADAS, COBERTURA, AMBIENTE E ÁUDIO",
 }
@@ -439,6 +444,7 @@ func _build_budget_panel(root: Control) -> void:
 		["up_industry", "Operação industrial / centrais"],
 		["up_power_contract", "Contrato de energia"],
 		["up_water_contract", "Contrato de água"],
+		["up_sewer_contract", "Contrato de esgoto"],
 		["up_infra", "Torre 5G / Ônibus"],
 		["up_public", "Segurança / Ed. / Lazer"],
 	]:
@@ -661,9 +667,9 @@ func _build_bottom_dock(root: Control) -> void:
 	zones_page.add_theme_constant_override("separation", 8)
 	zones_page.visible = false
 	sub_vbox.add_child(zones_page)
-	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 25 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
-	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 40 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
-	_add_tool_card(zones_page, "industrial", "Indústria Leve [5]", "R$ 45 mil • 16t", "Consome recursos • +6t/mês", Color("#f5a623"), 162.0)
+	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 21 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
+	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 34 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
+	_add_tool_card(zones_page, "industrial", "Indústria Leve [5]", "R$ 39 mil • 16t", "Consome recursos • +6t/mês", Color("#f5a623"), 162.0)
 	_submenu_pages["zones"] = zones_page
 
 	var industry_page := HBoxContainer.new()
@@ -676,6 +682,16 @@ func _build_bottom_dock(root: Control) -> void:
 	_add_tool_card(industry_page, "water_plant", "Estação de Água • Nv1", "R$ 85 mil • 16t", "360 un. • substitui contrato", Color("#64c8ec"), 158.0)
 	_add_tool_card(industry_page, "telecom_5g", "Torre 5G • Nv4", "R$ 95 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
 	_submenu_pages["industry"] = industry_page
+
+	var network_page := HBoxContainer.new()
+	network_page.add_theme_constant_override("separation", 8)
+	network_page.visible = false
+	sub_vbox.add_child(network_page)
+	_add_tool_card(network_page, "power_line", "Dutos Elétricos", "R$ 35/m", "Clique numa via • conecta MW", Color("#ffd447"), 156.0)
+	_add_tool_card(network_page, "water_pipe", "Rede de Água", "R$ 30/m", "Clique numa via • abastece", Color("#64c8ec"), 156.0)
+	_add_tool_card(network_page, "sewer_pipe", "Rede de Esgoto", "R$ 25/m", "Clique numa via • saneia", Color("#76d99a"), 156.0)
+	_add_tool_card(network_page, "sewage_plant", "Tratamento Esgoto", "R$ 68 mil • 12t", "320 un. • substitui contrato", Color("#82cab4"), 178.0)
+	_submenu_pages["networks"] = network_page
 
 	var services_page := HBoxContainer.new()
 	services_page.add_theme_constant_override("separation", 8)
@@ -778,6 +794,7 @@ func _build_bottom_dock(root: Control) -> void:
 	_add_cat_button(dock_row, "roads", "Vias", 58.0)
 	_add_cat_button(dock_row, "zones", "Zonas", 64.0)
 	_add_cat_button(dock_row, "industry", "Materiais", 84.0)
+	_add_cat_button(dock_row, "networks", "Redes", 64.0)
 	_add_cat_button(dock_row, "services", "Serviços", 78.0)
 	_add_cat_button(dock_row, "layers", "Camadas", 80.0)
 
@@ -1181,9 +1198,11 @@ func update_simulation(snap: Dictionary, time_label: String, high_quality: bool,
 		var h2o_d: int = int(snap.get("water_demand", 0))
 		var h2o_s: int = int(snap.get("water_supply", 0))
 		_h2o_lbl.text = "H2O %d/%d" % [h2o_d, h2o_s]
-		_h2o_lbl.tooltip_text = "Água: %s\nDemanda: %d / Oferta: %d un." % [
+		_h2o_lbl.tooltip_text = "Água: %s\nDemanda: %d / Oferta: %d un.\nEsgoto: %d/%d un. (%.0f%% atendido)" % [
 			"Contrato mensal pago" if bool(snap.get("water_contracted", true)) else "Tratamento próprio",
-			h2o_d, h2o_s
+			h2o_d, h2o_s,
+			int(snap.get("sewer_demand", 0)), int(snap.get("sewer_supply", 0)),
+			float(snap.get("utility_coverage", {}).get("sewer", 1.0)) * 100.0
 		]
 		_h2o_lbl.add_theme_color_override("font_color", COL_BAD if h2o_d > h2o_s else Color("#8ed6ff"))
 	if _mat_lbl != null:
@@ -1309,11 +1328,12 @@ func _update_budget_panel(snap: Dictionary) -> void:
 		pct_l.text = "%d%%" % pct
 		cnt_l.text = "x%d" % int(counts.get(z, 0))
 
-	_b_footer_lbl.text = "Fábricas: %d • Depósitos: %d • Usinas: %d • ETA: %d\nPref.: %d • Materiais: %d/%dt (+%dt/mês)" % [
+	_b_footer_lbl.text = "Fábricas: %d • Depósitos: %d • Usinas: %d • ETA: %d • ETE: %d\nPref.: %d • Materiais: %d/%dt (+%dt/mês)" % [
 		int(counts.get("factory", 0)),
 		int(counts.get("materials_depot", 0)),
 		int(counts.get("power_plant", 0)),
 		int(counts.get("water_plant", 0)),
+		int(counts.get("sewage_plant", 0)),
 		int(counts.get("city_hall", 0)),
 		int(snap.get("materials", 0)),
 		int(snap.get("materials_cap", 250)),

@@ -1,5 +1,7 @@
 # URBARYS — Infraestrutura inicial de energia e água
 
+> **Atualização:** os custos, capacidades de contrato e regras de conexão deste documento foram substituídos pelo M09. Consulte `godot/docs/physical_utility_networks.md` para os valores e mecânicas atuais. Este arquivo permanece como histórico da implementação anterior.
+
 ## Decisão de game design
 
 A cidade começa com **concessões provisórias pagas**, não com geração

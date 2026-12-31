@@ -37,6 +37,7 @@ const VALID_ZONES := [
 	"materials_depot",
 	"power_plant",
 	"water_plant",
+	"sewage_plant",
 	"telecom_5g",
 	"bus_stop",
 	"police",
@@ -55,6 +56,7 @@ const ZONE_LABELS := {
 	"materials_depot": "Depósito de Materiais",
 	"power_plant": "Central de Energia",
 	"water_plant": "Estação de Água",
+	"sewage_plant": "Tratamento de Esgoto",
 	"telecom_5g": "Torre Internet 5G",
 	"bus_stop": "Parada de Ônibus",
 	"police": "Delegacia de Polícia",
@@ -304,6 +306,7 @@ func get_target_height(zone: String, tier: int = 1, style: int = 0) -> float:
 		"factory": return 7.4 + float(t - 1) * 2.2
 		"power_plant": return 11.2 + float(t - 1) * 2.8
 		"water_plant": return 7.5 + float(t - 1) * 2.2
+		"sewage_plant": return 6.8 + float(t - 1) * 2.1
 		"telecom_5g": return 16.5 + float(t - 1) * 3.8
 		"police": return 6.8 + float(t - 1) * 2.2
 		"fire_station": return 8.8 + float(t - 1) * 2.0
@@ -676,6 +679,20 @@ func _build_water_plant_lot(data: Dictionary, tier: int) -> void:
 	_emit_shadow(data, 10.4, 10.8)
 
 
+func _build_sewage_plant_lot(data: Dictionary, tier: int) -> void:
+	var xf := Transform3D.IDENTITY
+	_emit_box(data, xf, Vector3(9.4, 0.32, 9.8), Vector3(0.0, 0.16, 0.0), Color("#526a6c"))
+	_emit_box(data, xf, Vector3(3.2, 3.6, 3.4), Vector3(-2.7, 2.1, 2.0), Color("#b6c8bb"))
+	_emit_box(data, xf, Vector3(3.6, 0.35, 3.8), Vector3(-2.7, 4.0, 2.0), Color("#3e7567"))
+	for i in range(tier):
+		var x: float = 1.8 if i % 2 == 0 else -0.8
+		var z: float = -2.5 if i < 2 else 0.8
+		_emit_cyl(data, xf, 1.6, 1.35, Vector3(x, 0.95, z), Color("#6da5a3"))
+		_emit_cyl(data, xf, 1.72, 0.20, Vector3(x, 1.72, z), Color("#b0d8cd"))
+	_emit_box(data, xf, Vector3(2.1, 1.9, 0.36), Vector3(0.0, 1.4, 3.3), Color("#489e8d"))
+	_emit_shadow(data, 10.4, 10.8)
+
+
 func _build_telecom_5g_lot(data: Dictionary, tier: int) -> void:
 	var id := Transform3D.IDENTITY
 	var h: float = 15.0 + float(tier - 1) * 3.8
@@ -897,6 +914,9 @@ func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int
 			placed = true
 		"water_plant":
 			_build_water_plant_lot(data, tier)
+			placed = true
+		"sewage_plant":
+			_build_sewage_plant_lot(data, tier)
 			placed = true
 		"telecom_5g":
 			_build_telecom_5g_lot(data, tier)

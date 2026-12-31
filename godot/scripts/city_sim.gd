@@ -16,16 +16,19 @@ enum Speed { PAUSE = 0, NORMAL = 1, FAST = 2, ULTRA = 3 }
 const MONTH_SECONDS := 12.0
 const ROAD_COST := 15000
 const ROAD_DEMOLITION_COST := 6000
-const ECONOMY_INCOME_MULTIPLIER := 0.34
-const ECONOMY_OPERATING_COST_MULTIPLIER := 1.8
-const STARTING_FUNDS := 350000
+const ECONOMY_INCOME_MULTIPLIER := 0.57
+const ECONOMY_OPERATING_COST_MULTIPLIER := 1.30
+const STARTING_FUNDS := 480000
 const STARTING_MATERIALS := 140
 const BASE_MAT_STORAGE := 250
 # Concessões provisórias e pagas. Não existe geração gratuita.
 const CONTRACT_POWER_SUPPLY := 230
 const CONTRACT_WATER_SUPPLY := 225
-const CONTRACT_POWER_MONTHLY := 4500
-const CONTRACT_WATER_MONTHLY := 3500
+const CONTRACT_POWER_MONTHLY := 3000
+const CONTRACT_WATER_MONTHLY := 2200
+const CONTRACT_SEWER_SUPPLY := 225
+const CONTRACT_SEWER_MONTHLY := 1400
+const SEWAGE_PLANT_OUTPUT := 320
 const POWER_PLANT_OUTPUT := 380
 const WATER_PLANT_OUTPUT := 360
 
@@ -38,13 +41,14 @@ const MAX_ACTIVE_INCIDENTS := 2
 const FIRST_INCIDENT_DELAY := 28.0
 
 const ZONE_COSTS := {
-	"residential": 25000,
-	"commercial": 40000,
-	"industrial": 45000,
+	"residential": 21000,
+	"commercial": 34000,
+	"industrial": 39000,
 	"factory": 75000,
 	"materials_depot": 35000,
 	"power_plant": 110000,
 	"water_plant": 85000,
+	"sewage_plant": 68000,
 	"telecom_5g": 95000,
 	"bus_stop": 18000,
 	"police": 90000,
@@ -64,6 +68,7 @@ const ZONE_MATERIAL_COSTS := {
 	"materials_depot": 0,
 	"power_plant": 22,
 	"water_plant": 16,
+	"sewage_plant": 12,
 	"telecom_5g": 16,
 	"bus_stop": 5,
 	"police": 18,
@@ -110,6 +115,7 @@ const MILESTONES := [
 var buildings
 var roads
 var terrain
+var utility_network
 
 var funds := STARTING_FUNDS
 var materials := STARTING_MATERIALS
@@ -134,6 +140,10 @@ var power_demand := 0
 var water_supply := CONTRACT_WATER_SUPPLY
 var water_contracted := true
 var water_demand := 0
+var sewer_supply := CONTRACT_SEWER_SUPPLY
+var sewer_demand := 0
+var sewer_contracted := true
+var utility_coverage := {"power": 1.0, "water": 1.0, "sewer": 1.0}
 var happiness := 84
 var education_pct := 0
 var health_pct := 0
@@ -175,6 +185,7 @@ var _service_counts := {
 	"materials_depot": 0,
 	"power_plant": 0,
 	"water_plant": 0,
+	"sewage_plant": 0,
 	"telecom_5g": 0,
 	"bus_stop": 0,
 	"police": 0,
@@ -561,6 +572,7 @@ func recalculate() -> void:
 		"materials_depot": 0,
 		"power_plant": 0,
 		"water_plant": 0,
+		"sewage_plant": 0,
 		"telecom_5g": 0,
 		"bus_stop": 0,
 		"police": 0,
@@ -648,6 +660,11 @@ func recalculate() -> void:
 				w_sup += WATER_PLANT_OUTPUT * tier
 				p_dem += 20 * tier
 				up_industry += 780 * tier
+			"sewage_plant":
+				ind_jobs += 10 * tier
+				p_dem += 12 * tier
+				w_dem += 6 * tier
+				up_infra += 550 * tier
 			"telecom_5g":
 				p_dem += 18 * tier
 				up_infra += 260 * tier
@@ -688,14 +705,33 @@ func recalculate() -> void:
 				global_park_bonus += 3.5 * float(tier)
 				up_public += 140 * tier
 
-	# Contrato por recurso permanece ate a primeira central operacional.
-	# Durante a obra o contrato segue ativo, evitando interrupcao prematura.
-	power_contracted = int(counts["power_plant"]) == 0
-	water_contracted = int(counts["water_plant"]) == 0
-	if power_contracted:
-		p_sup += CONTRACT_POWER_SUPPLY
-	if water_contracted:
-		w_sup += CONTRACT_WATER_SUPPLY
+	# Fornecimento depende de dutos instalados e malhas viarias conectadas.
+	# O contrato abastece somente a malha inicial; novas ruas exigem ramais.
+	if utility_network != null:
+		var supply: Dictionary = utility_network.evaluate(lots,
+				CONTRACT_POWER_SUPPLY, CONTRACT_WATER_SUPPLY, CONTRACT_SEWER_SUPPLY,
+				POWER_PLANT_OUTPUT, WATER_PLANT_OUTPUT, SEWAGE_PLANT_OUTPUT)
+		var capacities: Dictionary = supply["capacity"]
+		var contracts: Dictionary = supply["contracted"]
+		utility_coverage = supply["fraction"]
+		p_sup = int(capacities["power"])
+		w_sup = int(capacities["water"])
+		sewer_supply = int(capacities["sewer"])
+		sewer_demand = int(roundf(float(supply["demand"]["sewer"])))
+		power_contracted = bool(contracts["power"])
+		water_contracted = bool(contracts["water"])
+		sewer_contracted = bool(contracts["sewer"])
+	else:
+		power_contracted = int(counts["power_plant"]) == 0
+		water_contracted = int(counts["water_plant"]) == 0
+		sewer_contracted = int(counts["sewage_plant"]) == 0
+		if power_contracted:
+			p_sup += CONTRACT_POWER_SUPPLY
+		if water_contracted:
+			w_sup += CONTRACT_WATER_SUPPLY
+		sewer_supply = CONTRACT_SEWER_SUPPLY if sewer_contracted else SEWAGE_PLANT_OUTPUT * int(counts["sewage_plant"])
+		sewer_demand = w_dem
+		utility_coverage = {"power": 1.0, "water": 1.0, "sewer": 1.0}
 
 	materials_cap = mat_cap
 	materials = mini(materials, materials_cap)
@@ -715,14 +751,20 @@ func recalculate() -> void:
 	education_pct = clampi(int(roundf((float(cov_school) / maxf(float(r_count), 1.0)) * 70.0 + school_bonus)), 0, 100) if r_count > 0 else 0
 	health_pct = int(roundf(float(cov_health) / float(r_count) * 100.0)) if r_count > 0 else 0
 
-	var power_ok: float = 1.0 if p_sup >= p_dem else clampf(float(p_sup) / maxf(float(p_dem), 1.0), 0.25, 1.0)
-	var water_ok: float = 1.0 if w_sup >= w_dem else clampf(float(w_sup) / maxf(float(w_dem), 1.0), 0.25, 1.0)
+	var power_ok: float = clampf(float(utility_coverage["power"]), 0.18, 1.0)
+	var water_ok: float = clampf(float(utility_coverage["water"]), 0.18, 1.0)
+	var sewer_ok: float = clampf(float(utility_coverage["sewer"]), 0.0, 1.0)
+	if utility_network == null:
+		power_ok = 1.0 if p_sup >= p_dem else clampf(float(p_sup) / maxf(float(p_dem), 1.0), 0.25, 1.0)
+		water_ok = 1.0 if w_sup >= w_dem else clampf(float(w_sup) / maxf(float(w_dem), 1.0), 0.25, 1.0)
+		sewer_ok = clampf(float(sewer_supply) / maxf(float(sewer_demand), 1.0), 0.0, 1.0)
 	var tax_penalty: float = clampf(float(tax_rate - 9) * 3.5, -10.0, 26.0)
 	var service_lift: float = minf(global_park_bonus, 14.0) + float(ch_max * 4) + float(education_pct) * 0.08 + float(safety_pct) * 0.05 + float(fire_cov_pct) * 0.04 + float(transit_pct) * 0.04 + float(telecom_pct) * 0.04
 
 	tax_happiness_delta = int(roundf(-tax_penalty))
 	var health_penalty: float = float(100 - health_pct) * 0.16 if r_count > 0 else 0.0
-	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty)), 12, 100)
+	var sanitation_penalty: float = (1.0 - sewer_ok) * 16.0
+	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty - sanitation_penalty)), 12, 100)
 	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
 	jobs = com_jobs + ind_jobs
 	power_supply = p_sup
@@ -759,14 +801,15 @@ func recalculate() -> void:
 	var inc_park: int = int(roundf(bonus_park * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	monthly_income = inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park
 
-	var up_roads: int = road_cnt * 1400
-	var up_lots: int = lots.size() * 650
+	var up_roads: int = road_cnt * 950
+	var up_lots: int = lots.size() * 420
 	up_industry = int(roundf(float(up_industry) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	up_infra = int(roundf(float(up_infra) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	up_public = int(roundf(float(up_public) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	var up_power_contract: int = CONTRACT_POWER_MONTHLY if power_contracted else 0
 	var up_water_contract: int = CONTRACT_WATER_MONTHLY if water_contracted else 0
-	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract
+	var up_sewer_contract: int = CONTRACT_SEWER_MONTHLY if sewer_contracted else 0
+	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public + up_power_contract + up_water_contract + up_sewer_contract
 
 	_budget_breakdown = {
 		"inc_res": inc_res,
@@ -783,6 +826,7 @@ func recalculate() -> void:
 		"up_public": up_public,
 		"up_power_contract": up_power_contract,
 		"up_water_contract": up_water_contract,
+		"up_sewer_contract": up_sewer_contract,
 	}
 
 	emit_snapshot()
@@ -1025,6 +1069,7 @@ func get_save_state() -> Dictionary:
 		"tax_rate": tax_rate,
 		"reached_milestones": _reached_milestones.duplicate(),
 		"claimed_missions": _claimed_missions.duplicate(),
+		"utility_network": utility_network.save_state() if utility_network != null else {},
 	}
 
 
@@ -1046,6 +1091,9 @@ func apply_save_state(data: Dictionary) -> void:
 			var mission_id: String = String(raw_id)
 			if MISSION_CATALOG.is_known_mission(mission_id) and not _claimed_missions.has(mission_id):
 				_claimed_missions.append(mission_id)
+	if utility_network != null:
+		var networks = data.get("utility_network", {})
+		utility_network.load_state(networks if networks is Dictionary else {})
 	clear_incidents()
 	recalculate()
 	materials_changed.emit(materials, materials_cap)
@@ -1084,6 +1132,10 @@ func get_snapshot() -> Dictionary:
 		"water_supply": water_supply,
 		"water_demand": water_demand,
 		"water_contracted": water_contracted,
+		"sewer_supply": sewer_supply,
+		"sewer_demand": sewer_demand,
+		"sewer_contracted": sewer_contracted,
+		"utility_coverage": utility_coverage.duplicate(),
 		"happiness": happiness,
 		"education_pct": education_pct,
 		"health_pct": health_pct,

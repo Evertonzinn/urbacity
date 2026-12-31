@@ -4,6 +4,7 @@ extends Node3D
 var terrain
 var roads
 var buildings
+var utility_network
 var active := false
 
 var _trains: Array[Dictionary] = []
@@ -63,9 +64,13 @@ func rebuild() -> void:
 		var slope_pitch: float = -atan2(y1 - y0, length)
 		var basis_len := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, slope_pitch)
 
-		water_xfs.append(Transform3D(basis_len.scaled(Vector3(0.45, 0.45, length)), mid + right * -1.8 + Vector3.UP * -1.6))
-		sewer_xfs.append(Transform3D(basis_len.scaled(Vector3(0.58, 0.58, length)), mid + right * 1.8 + Vector3.UP * -2.2))
-		power_xfs.append(Transform3D(basis_len.scaled(Vector3(0.28, 0.28, length)), mid + Vector3.UP * -1.1))
+		# Só renderizar infraestrutura efetivamente instalada/salva.
+		if utility_network == null or utility_network.is_installed("water", p):
+			water_xfs.append(Transform3D(basis_len.scaled(Vector3(0.45, 0.45, length)), mid + right * -1.8 + Vector3.UP * -1.6))
+		if utility_network == null or utility_network.is_installed("sewer", p):
+			sewer_xfs.append(Transform3D(basis_len.scaled(Vector3(0.58, 0.58, length)), mid + right * 1.8 + Vector3.UP * -2.2))
+		if utility_network == null or utility_network.is_installed("power", p):
+			power_xfs.append(Transform3D(basis_len.scaled(Vector3(0.28, 0.28, length)), mid + Vector3.UP * -1.1))
 
 		if length > longest_len:
 			longest_len = length
@@ -89,35 +94,46 @@ func rebuild() -> void:
 		var g: float = float(j["grade"])
 		node_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.2, 1.8, 2.2)), Vector3(pt.x, g - 1.8, pt.y)))
 
-	# Ramais de ligação dos lotes até a via mais próxima
+	# Ramais físicos até os trechos efetivamente equipados.
 	if buildings != null:
 		for lot in buildings.get_lots():
 			var c: Vector2 = lot["center"]
 			var ly: float = float(lot.get("level", 0.0))
-			var best := Vector2.ZERO
-			var best_d := INF
-			var best_y := ly
-			for p in profiles:
-				var a2 := Vector2(p["from"].x, p["from"].z)
-				var d2 := Vector2(p["to"].x, p["to"].z) - a2
-				var l2: float = d2.length_squared()
-				if l2 < 0.01:
+			for kind in ["water", "sewer", "power"]:
+				var nearest := INF
+				var target := Vector2.ZERO
+				var target_y := ly
+				for profile in profiles:
+					if utility_network != null and not utility_network.is_installed(kind, profile):
+						continue
+					var a := Vector2(profile["from"].x, profile["from"].z)
+					var d := Vector2(profile["to"].x, profile["to"].z) - a
+					var length_sq: float = d.length_squared()
+					if length_sq < 0.01:
+						continue
+					var t: float = clampf((c - a).dot(d) / length_sq, 0.0, 1.0)
+					var candidate: Vector2 = a + d * t
+					var distance: float = c.distance_to(candidate)
+					if distance < nearest:
+						nearest = distance
+						target = candidate
+						target_y = lerpf(float(profile["y0"]), float(profile["y1"]), t)
+				if nearest >= 45.0 or nearest <= 0.5:
 					continue
-				var t: float = clampf((c - a2).dot(d2) / l2, 0.0, 1.0)
-				var proj := a2 + d2 * t
-				var dist: float = c.distance_to(proj)
-				if dist < best_d:
-					best_d = dist
-					best = proj
-					best_y = lerpf(float(p["y0"]), float(p["y1"]), t)
-			if best_d < 36.0 and best_d > 0.5:
-				var start_p := Vector3(c.x, ly - 1.6, c.y)
-				var end_p := Vector3(best.x, best_y - 1.6, best.y)
-				var mid_p := (start_p + end_p) * 0.5
-				var dir_p := (end_p - start_p)
-				var yaw_p: float = atan2(dir_p.x, dir_p.z)
-				water_xfs.append(Transform3D(Basis(Vector3.UP, yaw_p).scaled(Vector3(0.22, 0.22, dir_p.length())), mid_p))
-				node_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.55, 1.8, 0.55)), Vector3(c.x, ly - 0.85, c.y)))
+				var depth := -1.6 if kind == "water" else -2.2 if kind == "sewer" else -1.1
+				var offset: float = -0.6 if kind == "water" else 0.6 if kind == "sewer" else 0.0
+				var from := Vector3(c.x, ly + depth, c.y)
+				var to := Vector3(target.x, target_y + depth, target.y)
+				var axis: Vector3 = to - from
+				var mid_p := (from + to) * 0.5
+				var yaw: float = atan2(axis.x, axis.z)
+				var width := 0.22 if kind == "water" else 0.28 if kind == "sewer" else 0.15
+				var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(width, width, axis.length())), mid_p + Vector3(offset, 0.0, 0.0))
+				match kind:
+					"water": water_xfs.append(xf)
+					"sewer": sewer_xfs.append(xf)
+					"power": power_xfs.append(xf)
+				node_xfs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.55, 1.1, 0.55)), from + Vector3.UP * 0.6))
 
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	_spawn("WaterPipes", box, _glow_mat(Color("#2da8ff"), 0.92), water_xfs)

@@ -56,7 +56,7 @@ func _run() -> void:
 		_fail("Materiais iniciais insuficientes para ambas centrais")
 		return
 
-	if not houses.add_house(Vector3(91.0, 0.0, 91.0), 71, true, "water_plant", 1, true):
+	if not houses.add_house(Vector3(32.0, 0.0, -42.0), 71, true, "water_plant", 1, true):
 		_fail("Nao foi possivel iniciar construcao da estacao de agua")
 		return
 	var water_lots: Array[Dictionary] = houses.get_lots()
@@ -77,7 +77,7 @@ func _run() -> void:
 		_fail("Conclusao da estacao alterou o contrato errado")
 		return
 
-	if not houses.add_house(Vector3(91.0, 0.0, -91.0), 72, true, "power_plant", 1, true):
+	if not houses.add_house(Vector3(32.0, 0.0, 42.0), 72, true, "power_plant", 1, true):
 		_fail("Nao foi possivel iniciar construcao da usina")
 		return
 	var power_lots: Array[Dictionary] = houses.get_lots()
@@ -119,5 +119,5 @@ func _run() -> void:
 		_fail("Demolicao de energia alterou a rede de agua")
 		return
 
-	print("URBARYS UTILITIES PASS: contratos pagos, industria sem geracao, obras, centrais, cancelamento e demolicao.")
+	print("URBARYS UTILITIES PASS: contratos pagos, industria sem geracao, obras, centrais conectadas e demolicao.")
 	quit(0)

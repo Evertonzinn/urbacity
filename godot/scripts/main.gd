@@ -16,6 +16,7 @@ const URBAN_PROPS_SCRIPT = preload("res://scripts/urban_props.gd")
 const NEIGHBORHOOD_DETAILS_SCRIPT = preload("res://scripts/neighborhood_details.gd")
 const TRAFFIC_SCRIPT = preload("res://scripts/traffic.gd")
 const UNDERGROUND_SCRIPT = preload("res://scripts/underground.gd")
+const UTILITY_NETWORK_SCRIPT = preload("res://scripts/utility_network.gd")
 const CITY_SIM_SCRIPT = preload("res://scripts/city_sim.gd")
 const AUDIO_SCRIPT = preload("res://scripts/audio_manager.gd")
 const FLOATING_TEXT_SCRIPT = preload("res://scripts/floating_text.gd")
@@ -30,6 +31,8 @@ const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
 const TOAST_HOLD_SECONDS := 4.4
 
+const UTILITY_TOOLS := {"power_line": "power", "water_pipe": "water", "sewer_pipe": "sewer"}
+
 const BUILD_TOOLS := [
 	"residential",
 	"commercial",
@@ -38,6 +41,7 @@ const BUILD_TOOLS := [
 	"materials_depot",
 	"power_plant",
 	"water_plant",
+	"sewage_plant",
 	"telecom_5g",
 	"bus_stop",
 	"police",
@@ -74,6 +78,7 @@ var urban_props
 var neighborhood_details
 var traffic
 var underground
+var utility_network
 var sim
 var hud
 var mission_ui
@@ -151,6 +156,12 @@ func _ready() -> void:
 	add_child(roads)
 	roads.load_initial_roads()
 
+	utility_network = UTILITY_NETWORK_SCRIPT.new()
+	utility_network.name = "UtilityNetwork"
+	utility_network.roads = roads
+	add_child(utility_network)
+	utility_network.seed_initial()
+
 	houses = BUILDINGS_SCRIPT.new()
 	houses.name = "Neighborhoods"
 	houses.terrain = terrain
@@ -186,6 +197,7 @@ func _ready() -> void:
 	underground.terrain = terrain
 	underground.roads = roads
 	underground.buildings = houses
+	underground.utility_network = utility_network
 	add_child(underground)
 
 	_radius_ring_tex = _create_radius_ring_tex()
@@ -217,6 +229,7 @@ func _ready() -> void:
 	sim.buildings = houses
 	sim.roads = roads
 	sim.terrain = terrain
+	sim.utility_network = utility_network
 	add_child(sim)
 	sim.stats_changed.connect(_on_sim_updated)
 	sim.milestone_reached.connect(_on_milestone_reached)
@@ -865,7 +878,11 @@ func _update_ghost(screen_pos: Vector2) -> void:
 		return
 	if current_tool in BUILD_TOOLS:
 		_ghost_road.visible = false
-		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw)
+		var network_ok := true
+		if current_tool in ["power_plant", "water_plant", "sewage_plant"]:
+			var kind := "power" if current_tool == "power_plant" else "water" if current_tool == "water_plant" else "sewer"
+			network_ok = utility_network.nearest_installed_distance(kind, Vector2(raw.x, raw.z)) < UTILITY_NETWORK_SCRIPT.SERVICE_RADIUS
+		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw) and network_ok and bool(sim.get_build_unlock(current_tool)["ok"])
 		var afford_ok: bool = sim.can_afford(sim.get_zone_cost(current_tool)) and sim.can_afford_materials(sim.get_material_cost(current_tool))
 		_ghost_lot.visible = true
 		_ghost_lot.position = Vector3(raw.x, raw.y + 0.35, raw.z)
@@ -1020,6 +1037,11 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 		elif not terrain.is_world_owned(raw.x, raw.z):
 			hud.set_status("Área ainda não comprada — pressione [7] para expandir.")
 			audio.play("error", 0.02, -3.0)
+		elif current_tool in ["power_plant", "water_plant", "sewage_plant"] and utility_network.nearest_installed_distance(
+				"power" if current_tool == "power_plant" else "water" if current_tool == "water_plant" else "sewer",
+				Vector2(raw.x, raw.z)) >= UTILITY_NETWORK_SCRIPT.SERVICE_RADIUS:
+			hud.set_status("Instale a rede correspondente em uma rua próxima antes da central.")
+			audio.play("error", 0.02, -3.0)
 		elif roads.is_on_road(raw, 6.0):
 			hud.set_status("Lote muito perto da via ou da calçada.")
 			audio.play("error", 0.02, -3.0)
@@ -1051,6 +1073,8 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 			else:
 				hud.set_status("Lote inválido: fora do mapa ou sobre outra construção.")
 				audio.play("error", 0.02, -3.0)
+	elif UTILITY_TOOLS.has(current_tool):
+		_install_utility_at(raw)
 	elif current_tool == "road":
 		var snapped: Vector3 = roads.snap_point(raw)["position"]
 		if not _road_pending:
@@ -1082,6 +1106,8 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				neighborhood_details.rebuild()
 				urban_props.rebuild()
 				traffic.rebuild()
+				utility_network.sync_roads()
+				sim.recalculate()
 				var mid: Vector3 = (_pending_start + snapped) * 0.5
 				fx_text.spawn(Vector3(mid.x, mid.y + 3.8, mid.z), "-R$ %d mil" % int(CITY_SIM_SCRIPT.ROAD_COST / 1000), Color("#ff9c78"))
 				audio.play("road")
@@ -1153,6 +1179,8 @@ func _refresh_lot_inspector() -> void:
 			lines.append("Geração própria: +%d MW de energia" % (380 * tier))
 		"water_plant":
 			lines.append("Tratamento próprio: +%d unidades de água" % (360 * tier))
+		"sewage_plant":
+			lines.append("Esgoto tratado: +%d unidades" % (320 * tier))
 		"telecom_5g":
 			lines.append("Efeito: +30% receita comercial no raio")
 		"bus_stop":
@@ -1416,6 +1444,38 @@ func _on_demolish_requested(lot_index: int) -> void:
 	hud.set_status("Lote demolido (+R$ %d mil%s de reembolso)." % [int(refund_val / 1000), mat_msg])
 
 
+func _install_utility_at(location: Vector3) -> void:
+	var kind: String = String(UTILITY_TOOLS.get(current_tool, ""))
+	if kind.is_empty():
+		return
+	var road_index: int = roads.find_segment_at(location, 6.5)
+	if road_index < 0:
+		hud.set_status("Selecione um trecho de rua para instalar a rede.")
+		audio.play("error", 0.02, -3.0)
+		return
+	var profiles: Array[Dictionary] = roads.get_profiles()
+	var profile: Dictionary = profiles[road_index]
+	if utility_network.is_installed(kind, profile):
+		hud.set_status("Esta infraestrutura já existe neste trecho.")
+		return
+	var cost: int = utility_network.segment_cost(kind, profile)
+	if not sim.can_afford(cost):
+		hud.set_status("Instalação custa R$ %d. Caixa insuficiente." % cost)
+		audio.play("error", 0.02, -3.0)
+		return
+	var installed: Dictionary = utility_network.install(kind, road_index)
+	if not bool(installed.get("ok", false)):
+		hud.set_status(String(installed.get("reason", "Falha ao instalar a rede.")))
+		return
+	sim.spend(cost)
+	sim.recalculate()
+	if _xray_active:
+		underground.rebuild()
+	audio.play("build")
+	_update_status()
+	hud.set_status("Rede %s instalada por R$ %d. [U] mostra os dutos." % [kind, cost])
+
+
 func _on_road_demolish_requested(location: Vector3) -> void:
 	var segment_index: int = roads.find_segment_at(location)
 	if segment_index < 0:
@@ -1438,6 +1498,8 @@ func _on_road_demolish_requested(location: Vector3) -> void:
 	neighborhood_details.rebuild()
 	urban_props.rebuild()
 	traffic.rebuild()
+	utility_network.sync_roads()
+	sim.recalculate()
 	_rebuild_coverage_overlay()
 	if _xray_active:
 		underground.rebuild()
@@ -1502,9 +1564,10 @@ func _load_city() -> void:
 	neighborhood_details.rebuild()
 	urban_props.rebuild()
 	traffic.rebuild()
+	utility_network.sync_roads()
+	sim.apply_save_state(parsed.get("sim", {}))
 	if _xray_active:
 		underground.rebuild()
-	sim.apply_save_state(parsed.get("sim", {}))
 	_rebuild_coverage_overlay()
 	hud.update_incidents(sim.get_active_incidents())
 	hud.hide_inspector()
@@ -1752,6 +1815,8 @@ func _update_status() -> void:
 			"road": msg = "Rua • clique no início e fim (snap automático, R$ %d mil • 0t)" % int(CITY_SIM_SCRIPT.ROAD_COST / 1000)
 			"bulldoze": msg = "Demolir • clique em prédio ou trecho de via (via: R$ %d mil)" % int(sim.get_road_demolition_cost() / 1000)
 			"expand": msg = "Áreas • clique em um quadrante verde vizinho para comprar"
+	if UTILITY_TOOLS.has(current_tool):
+		msg = "Rede %s • clique numa rua para instalar por metro (visualize com [U])" % String(UTILITY_TOOLS[current_tool])
 	if _xray_active:
 		msg = "[RAIO-X SUBSOLO ATIVO]  " + msg
 	hud.set_status(msg)
