@@ -128,18 +128,16 @@ func _build_geometry() -> void:
 	var scaffold_mat := _get_mat("scaffold", Color("#6c7782"), false, 0.62, 0.45)
 	var brick_mat := _get_mat("bricks", Color("#b85d40"), false, 0.95, 0.0)
 	var wood_mat := _get_mat("wood", Color("#b08652"), false, 0.92, 0.0)
-	var bar_bg_mat := _get_mat("bar_bg", Color("#182028"), true)
+	var bar_bg_mat := _get_mat("bar_bg", Color("#121a22"), true)
 	var bar_fill_mat := _get_mat("bar_fill_up" if is_upgrade else "bar_fill", Color("#ffd15c") if is_upgrade else Color("#34d996"), true)
 
 	var pad_margin: float = 0.48 if is_upgrade else 0.12
 	var hx: float = _lot_size.x * 0.5 + pad_margin
 	var hz: float = _lot_size.y * 0.5 + pad_margin
 
-	# Laje de fundacao (na evolucao fica bem baixa para nao cobrir o predio antigo)
 	if not is_upgrade:
 		_slab_base = _make_box(self, Vector3(_lot_size.x - 0.6, 0.28, _lot_size.y - 0.6), Vector3(0.0, 0.14, 0.0), concrete_mat, false)
 
-	# Tapumes ao redor do lote
 	_fence_root = Node3D.new()
 	_fence_root.name = "SiteFence"
 	add_child(_fence_root)
@@ -153,7 +151,6 @@ func _build_geometry() -> void:
 		for sz in [-1.0, 1.0]:
 			_make_box(_fence_root, Vector3(0.28, 1.65, 0.28), Vector3(sx * hx, 0.82, sz * hz), post_mat)
 
-	# Pilha de materiais (tijolos + madeira)
 	_materials_root = Node3D.new()
 	_materials_root.name = "MaterialPiles"
 	add_child(_materials_root)
@@ -161,7 +158,6 @@ func _build_geometry() -> void:
 	_make_box(_materials_root, Vector3(1.5, 0.85, 1.1), mat_pos + Vector3(0.0, 0.42, 0.0), brick_mat)
 	_make_box(_materials_root, Vector3(1.8, 0.55, 0.85), mat_pos + Vector3(1.9, 0.28, 0.08), wood_mat)
 
-	# Estrutura subindo (obra nova: nucleo + pilares + lajes; evolucao: andaimes externos + lajes acima)
 	_structure_root = Node3D.new()
 	_structure_root.name = "Structure"
 	add_child(_structure_root)
@@ -191,7 +187,6 @@ func _build_geometry() -> void:
 		slab.visible = false
 		_slabs.append(slab)
 
-	# Guindaste de torre (posicionado na borda do lote)
 	_crane_root = Node3D.new()
 	_crane_root.name = "TowerCrane"
 	var cx: float = hx * (0.86 if is_upgrade else 0.72)
@@ -230,23 +225,24 @@ func _build_geometry() -> void:
 
 	_hook_mesh = _make_box(_trolley_root, Vector3(0.54, 0.34, 0.54), Vector3(0.0, -2.0, 0.0), crane_mat)
 
-	# Barra e timer billboard
+	# Barra e timer billboard (contorno escuro reforcado para sol forte)
 	_hud_anchor = Node3D.new()
 	_hud_anchor.name = "ProgressBillboard"
 	_hud_anchor.position = Vector3(0.0, _target_height + 5.8, 0.0)
 	add_child(_hud_anchor)
-	_make_box(_hud_anchor, Vector3(BAR_WIDTH + 0.24, 0.62, 0.06), Vector3.ZERO, bar_bg_mat)
+	_make_box(_hud_anchor, Vector3(BAR_WIDTH + 0.28, 0.66, 0.06), Vector3.ZERO, bar_bg_mat)
 	_bar_fill = _make_box(_hud_anchor, Vector3(BAR_WIDTH, 0.42, 0.08), Vector3.ZERO, bar_fill_mat)
 
 	_timer_label = Label3D.new()
-	_timer_label.position = Vector3(0.0, 0.95, 0.0)
-	_timer_label.font_size = 38
-	_timer_label.outline_size = 9
-	_timer_label.pixel_size = 0.048
+	_timer_label.position = Vector3(0.0, 1.35, 0.0)
+	_timer_label.font_size = 42
+	_timer_label.outline_size = 14
+	_timer_label.pixel_size = 0.052
 	_timer_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_timer_label.no_depth_test = true
-	_timer_label.modulate = Color("#f4faf8")
-	_timer_label.outline_modulate = Color("#101820")
+	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_timer_label.modulate = Color("#fff8dc")
+	_timer_label.outline_modulate = Color(0.03, 0.05, 0.08, 0.96)
 	_hud_anchor.add_child(_timer_label)
 
 
@@ -352,8 +348,11 @@ func _apply_progress_visuals() -> void:
 	else:
 		stage_name = "Fundação" if stage == 1 else ("Estrutura" if stage == 2 else "Acabamento")
 	var rem_s: int = maxi(0, int(ceilf(duration - elapsed)))
-	var prefix: String = (zone_label + " • ") if not zone_label.is_empty() else ""
-	_timer_label.text = "%s%s • %d%% • %ds" % [prefix, stage_name, int(roundf(progress * 100.0)), rem_s]
+	if not zone_label.is_empty():
+		var short_lbl: String = zone_label if zone_label.length() <= 22 else (zone_label.substr(0, 21) + "…")
+		_timer_label.text = "%s\n%s • %d%% • %ds" % [short_lbl, stage_name, int(roundf(progress * 100.0)), rem_s]
+	else:
+		_timer_label.text = "%s • %d%% • %ds" % [stage_name, int(roundf(progress * 100.0)), rem_s]
 
 
 func _process(delta: float) -> void:

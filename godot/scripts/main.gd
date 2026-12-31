@@ -3,7 +3,8 @@ extends Node3D
 ## atmosfera dinamica, lagos GLSL, trafego, Raio-X subsolo [U], simulacao R/C/I,
 ## materiais (fabricas + compra/venda no deposito), servicos por raio, ocorrencias
 ## (incendios/assaltos), obras/reformas no MultiMesh com guindaste/timer,
-## audio procedural [M], textos flutuantes, toast de marcos e save [F5]/load [F9].
+## audio procedural [M], textos flutuantes, toast de marcos, orcamento/impostos [B],
+## overlay de cobertura no mapa e save [F5]/load [F9].
 
 const TERRAIN_SCRIPT = preload("res://scripts/terrain.gd")
 const CAMERA_SCRIPT = preload("res://scripts/camera_controller.gd")
@@ -75,6 +76,7 @@ var current_tool := "inspect"
 var _pending_start := Vector3.ZERO
 var _road_pending := false
 var _xray_active := false
+var _coverage_overlay_mode := ""
 var _selected_tile := Vector2i(999, 999)
 var _inspected_lot_idx := -1
 var _inspected_node_name := ""
@@ -96,6 +98,10 @@ var _robbery_blue_mat: StandardMaterial3D
 var _fire_ring_mat: StandardMaterial3D
 var _robbery_ring_mat: StandardMaterial3D
 var _radius_ring_tex: ImageTexture
+
+var _coverage_root: Node3D
+var _coverage_mats: Dictionary = {}
+var _coverage_plane_mesh: PlaneMesh
 
 var _toast_panel: PanelContainer
 var _toast_title: Label
@@ -183,6 +189,7 @@ func _ready() -> void:
 	_create_lake()
 	_create_street_lights()
 	_create_ghosts()
+	_init_coverage_overlay()
 	_init_incident_markers()
 	_create_toast_ui()
 
@@ -223,6 +230,8 @@ func _ready() -> void:
 	hud.buy_materials_requested.connect(_on_buy_materials_requested)
 	hud.sell_materials_requested.connect(_on_sell_materials_requested)
 	hud.dispatch_incident_requested.connect(_on_dispatch_incident_requested)
+	hud.tax_rate_changed.connect(_on_tax_rate_changed)
+	hud.coverage_overlay_requested.connect(_on_coverage_overlay_requested)
 
 	_apply_quality_preset(false)
 	sim.recalculate()
@@ -247,6 +256,80 @@ func _process(delta: float) -> void:
 			hud.update_incidents(active_inc)
 			if not _inspected_node_name.is_empty() and not sim.get_incident_for_lot(_inspected_node_name).is_empty():
 				_refresh_lot_inspector()
+
+
+func _init_coverage_overlay() -> void:
+	_coverage_root = Node3D.new()
+	_coverage_root.name = "CoverageOverlay"
+	add_child(_coverage_root)
+
+	_coverage_plane_mesh = PlaneMesh.new()
+	_coverage_plane_mesh.size = Vector2(2.0, 2.0)
+
+	for key_raw in SERVICE_RING_COLORS.keys():
+		var k: String = String(key_raw)
+		var col: Color = SERVICE_RING_COLORS[k]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = _radius_ring_tex
+		mat.albedo_color = Color(col.r, col.g, col.b, 0.42)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_coverage_mats[k] = mat
+
+
+func _on_coverage_overlay_requested(mode: String) -> void:
+	_coverage_overlay_mode = mode
+	_rebuild_coverage_overlay()
+	if _audio_ready:
+		audio.play("toggle", 0.04, -3.5)
+	if mode.is_empty():
+		_update_status()
+	elif mode == "all":
+		hud.set_status("Overlay de cobertura: Todos os serviços.")
+	else:
+		hud.set_status("Overlay de cobertura: %s." % houses.get_zone_label(mode))
+
+
+func _rebuild_coverage_overlay() -> void:
+	if _coverage_root == null or sim == null:
+		return
+	for child in _coverage_root.get_children():
+		_coverage_root.remove_child(child)
+		child.queue_free()
+
+	_coverage_root.visible = not _xray_active and not _coverage_overlay_mode.is_empty()
+	if _coverage_overlay_mode.is_empty():
+		return
+
+	var sources: Dictionary = sim.get_coverage_sources(_coverage_overlay_mode)
+	var y_bias := 0.55
+	for key_raw in sources.keys():
+		var z_key: String = String(key_raw)
+		var mat: StandardMaterial3D = _coverage_mats.get(z_key)
+		if mat == null:
+			continue
+		var list: Array = sources[z_key]
+		for entry in list:
+			var pos: Vector2 = entry["pos"]
+			var radius: float = float(entry["radius"])
+			if radius <= 0.1:
+				continue
+			var ring := MeshInstance3D.new()
+			ring.mesh = _coverage_plane_mesh
+			ring.material_override = mat
+			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ring.position = Vector3(pos.x, terrain.mesh_height_at(pos.x, pos.y) + y_bias, pos.y)
+			ring.scale = Vector3(radius, 1.0, radius)
+			_coverage_root.add_child(ring)
+		y_bias += 0.08
+
+
+func _on_tax_rate_changed(rate: int) -> void:
+	sim.set_tax_rate(rate)
+	if _audio_ready:
+		audio.play("click", 0.04, -5.0)
+	hud.set_status("Alíquota de impostos ajustada para %d%%." % rate)
 
 
 func _create_toast_ui() -> void:
@@ -367,6 +450,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_update_ghost((event as InputEventMouseMotion).position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_B:
+				hud.toggle_budget_panel()
+				if _audio_ready:
+					audio.play("click", 0.04, -4.5)
 			KEY_T: _cycle_time()
 			KEY_U: _toggle_xray()
 			KEY_M: _toggle_mute()
@@ -380,6 +467,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				_road_pending = false
 				_selected_tile = Vector2i(999, 999)
+				hud.hide_budget_panel()
 				hud.select_tool("inspect")
 			KEY_1: hud.select_tool("inspect")
 			KEY_2: hud.select_tool("road")
@@ -961,6 +1049,8 @@ func _toggle_xray() -> void:
 		vegetation.visible = not _xray_active
 	if _incident_root != null:
 		_incident_root.visible = not _xray_active
+	if _coverage_root != null:
+		_coverage_root.visible = not _xray_active and not _coverage_overlay_mode.is_empty()
 	for entry in _active_sites:
 		var site: Node3D = entry["site"] as Node3D
 		if site != null and is_instance_valid(site):
@@ -1033,6 +1123,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 					sim.spend_materials(mat_cost)
 				vegetation.clear_area(Vector2(raw.x, raw.z), 9.0)
 				neighborhood_details.rebuild()
+				_rebuild_coverage_overlay()
 				var lots_after: Array[Dictionary] = houses.get_lots()
 				if not lots_after.is_empty():
 					var new_lot: Dictionary = lots_after[lots_after.size() - 1]
@@ -1073,6 +1164,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				houses.realign_to_terrain()
 				_realign_active_sites()
 				_realign_incident_markers()
+				_rebuild_coverage_overlay()
 				neighborhood_details.rebuild()
 				urban_props.rebuild()
 				traffic.rebuild()
@@ -1344,6 +1436,7 @@ func _on_upgrade_requested(lot_index: int) -> void:
 		sim.spend(cost)
 		if mat_cost > 0:
 			sim.spend_materials(mat_cost)
+		_rebuild_coverage_overlay()
 		var updated_lots: Array[Dictionary] = houses.get_lots()
 		if lot_index < updated_lots.size():
 			_start_construction_site(updated_lots[lot_index], zone, next_tier, yaw, true, start_ratio)
@@ -1386,6 +1479,7 @@ func _on_demolish_requested(lot_index: int) -> void:
 		fx_text.spawn(Vector3(c.x, h, c.y), fx_txt, Color("#ffd86b"), 4.2, 1.45)
 	audio.play("demolish")
 	neighborhood_details.rebuild()
+	_rebuild_coverage_overlay()
 	if _xray_active:
 		underground.rebuild()
 	hud.hide_inspector()
@@ -1453,6 +1547,7 @@ func _load_city() -> void:
 	if _xray_active:
 		underground.rebuild()
 	sim.apply_save_state(parsed.get("sim", {}))
+	_rebuild_coverage_overlay()
 	hud.update_incidents(sim.get_active_incidents())
 	hud.hide_inspector()
 	audio.play("complete", 0.0, -3.0)

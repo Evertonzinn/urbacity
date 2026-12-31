@@ -2,7 +2,7 @@ extends Node
 ## Simulação urbana leve e determinística:
 ## R/C/I, energia, água, materiais (fábricas + compra/venda no depósito),
 ## serviços por raio (5G, ônibus, polícia, bombeiros, escola, prefeitura, parques),
-## ocorrências (assaltos e incêndios), impostos, marcos e save.
+## detalhamento de orçamento/impostos, ocorrências (assaltos e incêndios), marcos e save.
 
 signal stats_changed(snapshot: Dictionary)
 signal milestone_reached(title: String, reward: int)
@@ -105,12 +105,44 @@ var safety_pct := 0
 var fire_cov_pct := 0
 var telecom_pct := 0
 var transit_pct := 0
+var park_pct := 0
 
 var demand_r := 0.65
 var demand_c := 0.50
 var demand_i := 0.45
 var monthly_income := 0
 var monthly_upkeep := 0
+var tax_income_pct := 0
+var tax_demand_pct := 0
+var tax_happiness_delta := 0
+
+var _budget_breakdown := {
+	"inc_res": 0,
+	"inc_com": 0,
+	"inc_ind": 0,
+	"inc_5g": 0,
+	"inc_bus": 0,
+	"inc_park": 0,
+	"global_mult_pct": 0,
+	"up_roads": 0,
+	"up_lots": 0,
+	"up_industry": 0,
+	"up_infra": 0,
+	"up_public": 0,
+}
+
+var _service_counts := {
+	"factory": 0,
+	"materials_depot": 0,
+	"power_plant": 0,
+	"telecom_5g": 0,
+	"bus_stop": 0,
+	"police": 0,
+	"fire_station": 0,
+	"school": 0,
+	"city_hall": 0,
+	"park": 0,
+}
 
 var _month_timer := 0.0
 var _incident_cooldown := FIRST_INCIDENT_DELAY
@@ -389,6 +421,17 @@ func get_coverage_at(pos: Vector2) -> Dictionary:
 	return out
 
 
+func get_coverage_sources(filter_zone: String = "") -> Dictionary:
+	if buildings == null:
+		return {}
+	var sources: Dictionary = _collect_sources(buildings.get_lots())
+	if filter_zone.is_empty() or filter_zone == "all":
+		return sources
+	if sources.has(filter_zone):
+		return {filter_zone: sources[filter_zone]}
+	return {}
+
+
 func recalculate() -> void:
 	if buildings == null:
 		return
@@ -408,7 +451,9 @@ func recalculate() -> void:
 	var dep_max := 0
 	var ch_cnt := 0
 	var ch_max := 0
-	var service_upkeep := 0
+	var up_industry := 0
+	var up_infra := 0
+	var up_public := 0
 	var global_park_bonus := 0.0
 	var school_bonus := 0.0
 
@@ -424,11 +469,27 @@ func recalculate() -> void:
 	var rc_bus_bonus := 0.0
 	var rc_park_bonus := 0.0
 
+	var counts := {
+		"factory": 0,
+		"materials_depot": 0,
+		"power_plant": 0,
+		"telecom_5g": 0,
+		"bus_stop": 0,
+		"police": 0,
+		"fire_station": 0,
+		"school": 0,
+		"city_hall": 0,
+		"park": 0,
+	}
+
 	for lot in lots:
 		# Usa "tier" (1..3). "level" guarda a cota de altitude do terreno!
 		var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
 		var z: String = String(lot.get("zone", "residential"))
 		var c: Vector2 = lot["center"]
+
+		if counts.has(z):
+			counts[z] = int(counts[z]) + 1
 
 		match z:
 			"residential":
@@ -476,7 +537,7 @@ func recalculate() -> void:
 				mat_prod += 22 * tier
 				p_dem += 28 * tier
 				w_dem += 20 * tier
-				service_upkeep += 320 * tier
+				up_industry += 320 * tier
 			"materials_depot":
 				ind_jobs += 10 * tier
 				mat_cap += 200 * tier
@@ -484,34 +545,34 @@ func recalculate() -> void:
 				dep_max = maxi(dep_max, tier)
 				p_dem += 10 * tier
 				w_dem += 8 * tier
-				service_upkeep += 220 * tier
+				up_industry += 220 * tier
 			"power_plant":
 				ind_jobs += 16 * tier
 				p_sup += 380 * tier
 				w_dem += 24 * tier
-				service_upkeep += 520 * tier
+				up_industry += 520 * tier
 			"telecom_5g":
 				p_dem += 18 * tier
-				service_upkeep += 260 * tier
+				up_infra += 260 * tier
 			"bus_stop":
 				p_dem += 4 * tier
-				service_upkeep += 120 * tier
+				up_infra += 120 * tier
 			"police":
 				ind_jobs += 12 * tier
 				p_dem += 16 * tier
 				w_dem += 10 * tier
-				service_upkeep += 480 * tier
+				up_public += 480 * tier
 			"fire_station":
 				ind_jobs += 12 * tier
 				p_dem += 14 * tier
 				w_dem += 22 * tier
-				service_upkeep += 460 * tier
+				up_public += 460 * tier
 			"school":
 				ind_jobs += 14 * tier
 				p_dem += 18 * tier
 				w_dem += 18 * tier
 				school_bonus += float(tier) * 4.5
-				service_upkeep += 420 * tier
+				up_public += 420 * tier
 			"city_hall":
 				com_jobs += 18 * tier
 				p_dem += 22 * tier
@@ -519,11 +580,11 @@ func recalculate() -> void:
 				mat_cap += 100 * tier
 				ch_cnt += 1
 				ch_max = maxi(ch_max, tier)
-				service_upkeep += 550 * tier
+				up_public += 550 * tier
 			"park":
 				w_dem += 8 * tier
 				global_park_bonus += 3.5 * float(tier)
-				service_upkeep += 140 * tier
+				up_public += 140 * tier
 
 	materials_cap = mat_cap
 	materials = mini(materials, materials_cap)
@@ -533,11 +594,13 @@ func recalculate() -> void:
 	depot_max_tier = dep_max
 	city_hall_count = ch_cnt
 	city_hall_max_tier = ch_max
+	_service_counts = counts
 
 	safety_pct = int(roundf(float(cov_police) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	fire_cov_pct = int(roundf(float(cov_fire) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	telecom_pct = int(roundf(float(cov_5g) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	transit_pct = int(roundf(float(cov_bus) / float(rc_count) * 100.0)) if rc_count > 0 else 0
+	park_pct = int(roundf(float(cov_park) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	education_pct = clampi(int(roundf((float(cov_school) / maxf(float(r_count), 1.0)) * 70.0 + school_bonus)), 0, 100) if r_count > 0 else 0
 
 	var power_ok: float = 1.0 if p_sup >= p_dem else clampf(float(p_sup) / maxf(float(p_dem), 1.0), 0.25, 1.0)
@@ -545,6 +608,7 @@ func recalculate() -> void:
 	var tax_penalty: float = clampf(float(tax_rate - 9) * 3.5, -10.0, 26.0)
 	var service_lift: float = minf(global_park_bonus, 14.0) + float(ch_max * 4) + float(education_pct) * 0.08 + float(safety_pct) * 0.05 + float(fire_cov_pct) * 0.04 + float(transit_pct) * 0.04 + float(telecom_pct) * 0.04
 
+	tax_happiness_delta = int(roundf(-tax_penalty))
 	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty)), 12, 100)
 	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
 	jobs = com_jobs + ind_jobs
@@ -554,19 +618,53 @@ func recalculate() -> void:
 	water_demand = w_dem
 
 	var tax_factor: float = clampf(1.0 - float(tax_rate - 9) * 0.06, 0.45, 1.35)
+	tax_demand_pct = int(roundf((tax_factor - 1.0) * 100.0))
 	demand_r = clampf(((float(jobs) * 1.15 - float(population) * 0.65) / maxf(float(population + 120), 120.0) + 0.56) * tax_factor, 0.08, 1.0)
 	demand_c = clampf(((float(population) * 0.55 - float(com_jobs)) / maxf(float(population + 100), 100.0) + 0.48) * tax_factor, 0.08, 1.0)
 	var util_pressure: float = 0.55 if (p_sup < p_dem + 140 or w_sup < w_dem + 140 or materials < 40) else 0.16
 	demand_i = clampf((0.36 + util_pressure) * tax_factor, 0.10, 1.0)
 
-	# Economia bem mais agil: base maior + multiplicadores de 5G, Onibus, Parque, Escola e Prefeitura.
+	# Economia detalhada: base + bonus de 5G/Onibus/Parques * multiplicador global * impostos.
 	var road_cnt: int = int(roads.road_count) if roads != null else 0
 	var tax_mult: float = float(tax_rate) / 9.0
-	var base_income: float = float(population) * 110.0 + float(com_jobs) * 165.0 + float(ind_jobs) * 115.0
-	var bonus_income: float = com_5g_bonus_jobs * 52.0 + rc_bus_bonus * 950.0 + rc_park_bonus * 1050.0
+	tax_income_pct = int(roundf((tax_mult - 1.0) * 100.0))
+
+	var base_r: float = float(population) * 110.0
+	var base_c: float = float(com_jobs) * 165.0
+	var base_i: float = float(ind_jobs) * 115.0
+	var bonus_5g: float = com_5g_bonus_jobs * 52.0
+	var bonus_bus: float = rc_bus_bonus * 950.0
+	var bonus_park: float = rc_park_bonus * 1050.0
 	var global_mult: float = 1.0 + float(ch_max) * 0.15 + float(education_pct) * 0.0022
-	monthly_income = int(roundf((base_income + bonus_income) * global_mult * tax_mult))
-	monthly_upkeep = road_cnt * 280 + lots.size() * 200 + service_upkeep
+	var total_mult: float = global_mult * tax_mult
+
+	var inc_res: int = int(roundf(base_r * total_mult))
+	var inc_com: int = int(roundf(base_c * total_mult))
+	var inc_ind: int = int(roundf(base_i * total_mult))
+	var inc_5g: int = int(roundf(bonus_5g * total_mult))
+	var inc_bus: int = int(roundf(bonus_bus * total_mult))
+	var inc_park: int = int(roundf(bonus_park * total_mult))
+	monthly_income = inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park
+
+	var up_roads: int = road_cnt * 280
+	var up_lots: int = lots.size() * 200
+	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public
+
+	_budget_breakdown = {
+		"inc_res": inc_res,
+		"inc_com": inc_com,
+		"inc_ind": inc_ind,
+		"inc_5g": inc_5g,
+		"inc_bus": inc_bus,
+		"inc_park": inc_park,
+		"global_mult_pct": int(roundf((global_mult - 1.0) * 100.0)),
+		"up_roads": up_roads,
+		"up_lots": up_lots,
+		"up_industry": up_industry,
+		"up_infra": up_infra,
+		"up_public": up_public,
+	}
+
 	emit_snapshot()
 
 
@@ -793,9 +891,14 @@ func get_snapshot() -> Dictionary:
 		"net": monthly_income - monthly_upkeep,
 		"income": monthly_income,
 		"upkeep": monthly_upkeep,
+		"budget": _budget_breakdown.duplicate(true),
+		"service_counts": _service_counts.duplicate(true),
 		"month": month,
 		"year": year,
 		"tax_rate": tax_rate,
+		"tax_income_pct": tax_income_pct,
+		"tax_demand_pct": tax_demand_pct,
+		"tax_happiness_delta": tax_happiness_delta,
 		"speed": speed,
 		"population": population,
 		"jobs": jobs,
@@ -809,6 +912,7 @@ func get_snapshot() -> Dictionary:
 		"fire_cov_pct": fire_cov_pct,
 		"telecom_pct": telecom_pct,
 		"transit_pct": transit_pct,
+		"park_pct": park_pct,
 		"incident_count": _active_incidents.size(),
 		"demand_r": demand_r,
 		"demand_c": demand_c,
