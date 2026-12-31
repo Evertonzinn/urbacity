@@ -283,6 +283,37 @@ func is_on_road(location: Vector3, margin: float = 1.5) -> bool:
 	return false
 
 
+func find_segment_at(location: Vector3, max_distance: float = 5.5) -> int:
+	var point := Vector2(location.x, location.z)
+	var best_distance: float = max_distance
+	var best_index := -1
+	for i in range(_profiles.size()):
+		var road: Dictionary = _profiles[i]
+		var a: Vector3 = road["from"]
+		var b: Vector3 = road["to"]
+		var start := Vector2(a.x, a.z)
+		var axis := Vector2(b.x - a.x, b.z - a.z)
+		var length_sq: float = axis.length_squared()
+		if length_sq < 0.01:
+			continue
+		var t: float = clampf((point - start).dot(axis) / length_sq, 0.0, 1.0)
+		var distance: float = point.distance_to(start + axis * t)
+		if distance < best_distance:
+			best_distance = distance
+			best_index = i
+	return best_index
+
+
+func demolish_segment(index: int) -> Dictionary:
+	# Remove somente um segmento completo; nao subdivide cruzamentos.
+	if index < 0 or index >= _profiles.size():
+		return {}
+	var removed: Dictionary = _profiles[index].duplicate(true)
+	_profiles.remove_at(index)
+	_refresh()
+	return removed
+
+
 func get_profiles() -> Array[Dictionary]:
 	return _profiles.duplicate(true)
 

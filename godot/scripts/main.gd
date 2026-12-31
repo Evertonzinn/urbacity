@@ -41,6 +41,7 @@ const BUILD_TOOLS := [
 	"police",
 	"fire_station",
 	"school",
+	"health_center",
 	"city_hall",
 	"park",
 ]
@@ -51,6 +52,7 @@ const SERVICE_RING_COLORS := {
 	"police": Color("#4e8cff"),
 	"fire_station": Color("#ff5b4a"),
 	"school": Color("#64d68c"),
+	"health_center": Color("#df6b75"),
 	"park": Color("#56cf6e"),
 }
 
@@ -980,7 +982,11 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 	if current_tool in BUILD_TOOLS:
 		var cost: int = sim.get_zone_cost(current_tool)
 		var mat_cost: int = sim.get_material_cost(current_tool)
-		if raw.y < -1.0:
+		var unlock: Dictionary = sim.get_build_unlock(current_tool)
+		if not bool(unlock["ok"]):
+			hud.set_status(String(unlock["reason"]))
+			audio.play("error", 0.02, -3.0)
+		elif raw.y < -1.0:
 			hud.set_status("Não é possível construir na água.")
 			audio.play("error", 0.02, -3.0)
 		elif not terrain.is_world_owned(raw.x, raw.z):
@@ -1036,7 +1042,7 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				audio.play("error", 0.02, -3.0)
 			elif not sim.can_afford(CITY_SIM_SCRIPT.ROAD_COST):
 				_road_pending = false
-				hud.set_status("Caixa insuficiente para nova via (R$ 5 mil).")
+				hud.set_status("Caixa insuficiente para nova via (R$ %d mil)." % int(CITY_SIM_SCRIPT.ROAD_COST / 1000))
 				audio.play("error", 0.02, -3.0)
 			elif roads.build_road(_pending_start, snapped):
 				sim.spend(CITY_SIM_SCRIPT.ROAD_COST)
@@ -1057,7 +1063,11 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				_hide_ghosts()
 				_update_status()
 	elif current_tool == "bulldoze":
-		_on_demolish_requested(houses.get_lot_at(raw, 7.5))
+		var lot_index: int = houses.get_lot_at(raw, 7.5)
+		if lot_index >= 0:
+			_on_demolish_requested(lot_index)
+		else:
+			_on_road_demolish_requested(raw)
 	elif current_tool == "expand":
 		var tile: Vector2i = terrain.tile_from_world(raw.x, raw.z)
 		_selected_tile = tile
@@ -1294,6 +1304,11 @@ func _on_upgrade_requested(lot_index: int) -> void:
 		hud.set_status("Este lote já atingiu o nível máximo (3).")
 		audio.play("error", 0.02, -3.0)
 		return
+	var unlock: Dictionary = sim.get_upgrade_unlock(zone, tier + 1)
+	if not bool(unlock["ok"]):
+		hud.set_status(String(unlock["reason"]))
+		audio.play("error", 0.02, -3.0)
+		return
 	var cost: int = sim.get_upgrade_cost(zone, tier)
 	var mat_cost: int = sim.get_upgrade_material_cost(zone, tier)
 	if not sim.can_afford(cost):
@@ -1369,6 +1384,40 @@ func _on_demolish_requested(lot_index: int) -> void:
 	hud.hide_inspector()
 	var mat_msg := " e +%dt de materiais" % mat_refund if mat_refund > 0 else ""
 	hud.set_status("Lote demolido (+R$ %d mil%s de reembolso)." % [int(refund_val / 1000), mat_msg])
+
+
+func _on_road_demolish_requested(location: Vector3) -> void:
+	var segment_index: int = roads.find_segment_at(location)
+	if segment_index < 0:
+		hud.set_status("Não existe um trecho de rua neste local.")
+		audio.play("error", 0.02, -3.0)
+		return
+	# Despesa de remocao: demolir nao gera caixa nem materiais.
+	var removal_cost: int = sim.get_road_demolition_cost()
+	if not sim.can_afford(removal_cost):
+		hud.set_status("Demolir via custa R$ %d mil. Caixa insuficiente." % int(removal_cost / 1000))
+		audio.play("error", 0.02, -3.0)
+		return
+	var removed: Dictionary = roads.demolish_segment(segment_index)
+	if removed.is_empty():
+		return
+	sim.spend(removal_cost)
+	houses.realign_to_terrain()
+	_realign_active_sites()
+	_realign_incident_markers()
+	neighborhood_details.rebuild()
+	urban_props.rebuild()
+	traffic.rebuild()
+	_rebuild_coverage_overlay()
+	if _xray_active:
+		underground.rebuild()
+	var start: Vector3 = removed["from"]
+	var end: Vector3 = removed["to"]
+	var middle: Vector3 = (start + end) * 0.5
+	fx_text.spawn(middle + Vector3.UP * 4.0, "-R$ %d mil" % int(removal_cost / 1000), Color("#ff9c78"))
+	audio.play("demolish")
+	_update_status()
+	hud.set_status("Trecho de via removido. Custo: R$ %d mil." % int(removal_cost / 1000))
 
 
 func _save_city() -> void:
@@ -1663,11 +1712,15 @@ func _update_status() -> void:
 		var z_label: String = houses.get_zone_label(current_tool)
 		var cost_k: int = int(sim.get_zone_cost(current_tool) / 1000)
 		var mat_c: int = int(sim.get_material_cost(current_tool))
-		msg = "%s • clique no terreno (R$ %d mil • %dt)" % [z_label, cost_k, mat_c]
+		var unlock: Dictionary = sim.get_build_unlock(current_tool)
+		if not bool(unlock["ok"]):
+			msg = String(unlock["reason"])
+		else:
+			msg = "%s • clique no terreno (R$ %d mil • %dt)" % [z_label, cost_k, mat_c]
 	else:
 		match current_tool:
-			"road": msg = "Rua • clique no início e fim (snap automático, R$ 5 mil • 0t)"
-			"bulldoze": msg = "Demolir • clique em um prédio (50% de reembolso)"
+			"road": msg = "Rua • clique no início e fim (snap automático, R$ %d mil • 0t)" % int(CITY_SIM_SCRIPT.ROAD_COST / 1000)
+			"bulldoze": msg = "Demolir • clique em prédio ou trecho de via (via: R$ %d mil)" % int(sim.get_road_demolition_cost() / 1000)
 			"expand": msg = "Áreas • clique em um quadrante verde vizinho para comprar"
 	if _xray_active:
 		msg = "[RAIO-X SUBSOLO ATIVO]  " + msg

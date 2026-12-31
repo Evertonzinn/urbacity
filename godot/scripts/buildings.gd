@@ -41,6 +41,7 @@ const VALID_ZONES := [
 	"police",
 	"fire_station",
 	"school",
+	"health_center",
 	"city_hall",
 	"park",
 ]
@@ -57,6 +58,7 @@ const ZONE_LABELS := {
 	"police": "Delegacia de Polícia",
 	"fire_station": "Corpo de Bombeiros",
 	"school": "Escola",
+	"health_center": "Unidade de Saúde",
 	"city_hall": "Sede do Governo",
 	"park": "Parque / Praça",
 }
@@ -303,6 +305,7 @@ func get_target_height(zone: String, tier: int = 1, style: int = 0) -> float:
 		"police": return 6.8 + float(t - 1) * 2.2
 		"fire_station": return 8.8 + float(t - 1) * 2.0
 		"school": return 6.5 + float(t - 1) * 3.2
+		"health_center": return 6.0 + float(t - 1) * 3.6
 		"city_hall": return 12.8 + float(t - 1) * 3.4
 		"commercial":
 			var floors_c: int = clampi(2 + t * 2 + (style % 2), 3, 9)
@@ -773,6 +776,31 @@ func _build_school_lot(data: Dictionary, tier: int) -> void:
 	_emit_shadow(data, 10.4, 10.6)
 
 
+func _build_health_center_lot(data: Dictionary, tier: int) -> void:
+	# Posto (Nv1), clinica (Nv2) e hospital (Nv3) com identidade propria.
+	var id := Transform3D.IDENTITY
+	var h: float = 4.8 + float(tier - 1) * 3.1
+	_emit_box(data, id, Vector3(9.3, 0.28, 9.5), Vector3(0.0, 0.14, 0.0), Color("#a9b3ad"))
+	_emit_box(data, id, Vector3(8.2, h, 6.4), Vector3(0.0, h * 0.5 + 0.3, -1.0), Color("#e5ecea"))
+	_emit_box(data, id, Vector3(8.5, 0.45, 6.7), Vector3(0.0, h + 0.5, -1.0), Color("#417e83"))
+	_emit_box(data, id, Vector3(3.6, 0.24, 2.0), Vector3(0.0, 0.39, 3.55), Color("#d3d7d5"))
+	_emit_box(data, id, Vector3(1.8, 2.55, 0.18), Vector3(0.0, 1.57, 2.25), Color("#4c9bb1"))
+	for i in range(2 + tier):
+		var y: float = 2.5 + float(i) * 2.3
+		if y > h - 0.6:
+			break
+		for x in [-2.7, 2.7]:
+			_emit_box(data, id, Vector3(1.3, 1.0, 0.14), Vector3(x, y, 2.25), Color("#5caeb5"))
+	# Cruz medica em relevo na fachada.
+	_emit_box(data, id, Vector3(0.45, 1.6, 0.20), Vector3(0.0, h - 1.15, 2.3), Color("#cc393e"))
+	_emit_box(data, id, Vector3(1.5, 0.45, 0.21), Vector3(0.0, h - 1.15, 2.32), Color("#cc393e"))
+	if tier >= 2:
+		_emit_box(data, id, Vector3(2.8, h - 0.8, 3.5), Vector3(2.5, h * 0.5, -2.5), Color("#d6e5e4"))
+	if tier >= 3:
+		_emit_box(data, id, Vector3(2.6, h + 3.2, 3.5), Vector3(-2.4, (h + 3.2) * 0.5 + 0.2, -2.5), Color("#cfe2e1"))
+	_emit_shadow(data, 10.2, 10.5)
+
+
 func _build_city_hall_lot(data: Dictionary, tier: int) -> void:
 	var id := Transform3D.IDENTITY
 	var hall_h: float = 5.4 + float(tier - 1) * 1.4
@@ -858,6 +886,9 @@ func _populate_lot_visual(node_name: String, style: int, zone: String, tier: int
 			placed = true
 		"school":
 			_build_school_lot(data, tier)
+			placed = true
+		"health_center":
+			_build_health_center_lot(data, tier)
 			placed = true
 		"city_hall":
 			_build_city_hall_lot(data, tier)

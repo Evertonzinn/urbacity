@@ -12,8 +12,11 @@ signal materials_changed(stock: int, capacity: int)
 
 enum Speed { PAUSE = 0, NORMAL = 1, FAST = 2, ULTRA = 3 }
 
-const MONTH_SECONDS := 4.0
-const ROAD_COST := 5000
+const MONTH_SECONDS := 12.0
+const ROAD_COST := 15000
+const ROAD_DEMOLITION_COST := 6000
+const ECONOMY_INCOME_MULTIPLIER := 0.34
+const ECONOMY_OPERATING_COST_MULTIPLIER := 1.8
 const STARTING_FUNDS := 350000
 const STARTING_MATERIALS := 140
 const BASE_MAT_STORAGE := 250
@@ -28,19 +31,20 @@ const MAX_ACTIVE_INCIDENTS := 2
 const FIRST_INCIDENT_DELAY := 28.0
 
 const ZONE_COSTS := {
-	"residential": 10000,
-	"commercial": 14000,
-	"industrial": 18000,
-	"factory": 22000,
-	"materials_depot": 16000,
-	"power_plant": 28000,
-	"telecom_5g": 20000,
-	"bus_stop": 8000,
-	"police": 24000,
-	"fire_station": 24000,
-	"school": 22000,
-	"city_hall": 45000,
-	"park": 9000,
+	"residential": 25000,
+	"commercial": 40000,
+	"industrial": 45000,
+	"factory": 75000,
+	"materials_depot": 35000,
+	"power_plant": 110000,
+	"telecom_5g": 95000,
+	"bus_stop": 18000,
+	"police": 90000,
+	"fire_station": 115000,
+	"school": 100000,
+	"health_center": 150000,
+	"city_hall": 200000,
+	"park": 25000,
 }
 
 # Fabrica, Deposito e Ruas custam 0t para evitar soft-lock se o estoque zerar.
@@ -56,6 +60,7 @@ const ZONE_MATERIAL_COSTS := {
 	"police": 18,
 	"fire_station": 18,
 	"school": 20,
+	"health_center": 35,
 	"city_hall": 35,
 	"park": 6,
 }
@@ -67,7 +72,21 @@ const SERVICE_RADII := {
 	"fire_station": {"base": 120.0, "per_tier": 35.0},
 	"park": {"base": 72.0, "per_tier": 24.0},
 	"school": {"base": 125.0, "per_tier": 35.0},
+	"health_center": {"base": 140.0, "per_tier": 40.0},
 }
+
+const CITY_LEVEL_POPULATION := [0, 200, 500, 1000, 1800, 3000]
+const SERVICE_UNLOCK_LEVELS := {
+	"bus_stop": 2,
+	"police": 2,
+	"fire_station": 3,
+	"school": 2,
+	"health_center": 3,
+	"city_hall": 4,
+	"telecom_5g": 4,
+	"power_plant": 2,
+}
+const UPGRADE_UNLOCK_LEVELS := {2: 3, 3: 5}
 
 const MILESTONES := [
 	{"pop": 200, "title": "Vila Estruturada", "reward": 50000},
@@ -102,6 +121,7 @@ var water_supply := BASE_WATER_SUPPLY
 var water_demand := 0
 var happiness := 84
 var education_pct := 0
+var health_pct := 0
 var safety_pct := 0
 var fire_cov_pct := 0
 var telecom_pct := 0
@@ -141,6 +161,7 @@ var _service_counts := {
 	"police": 0,
 	"fire_station": 0,
 	"school": 0,
+	"health_center": 0,
 	"city_hall": 0,
 	"park": 0,
 }
@@ -191,6 +212,34 @@ func set_tax_rate(rate: int) -> void:
 	recalculate()
 
 
+func get_city_level() -> int:
+	var level := 1
+	for i in range(1, CITY_LEVEL_POPULATION.size()):
+		if population >= int(CITY_LEVEL_POPULATION[i]):
+			level = i + 1
+	return level
+
+
+func get_build_unlock(zone: String) -> Dictionary:
+	var min_level: int = int(SERVICE_UNLOCK_LEVELS.get(zone, 1))
+	var current_level: int = get_city_level()
+	if current_level >= min_level:
+		return {"ok": true, "reason": ""}
+	return {"ok": false, "reason": "%s desbloqueia no nível urbano %d (atual %d)." % [zone.capitalize().replace("_", " "), min_level, current_level]}
+
+
+func get_upgrade_unlock(zone: String, next_tier: int) -> Dictionary:
+	var required: int = int(UPGRADE_UNLOCK_LEVELS.get(next_tier, 1))
+	var current_level: int = get_city_level()
+	if current_level >= required:
+		return {"ok": true, "reason": ""}
+	return {"ok": false, "reason": "Evolução para nível %d exige cidade nível %d (atual %d)." % [next_tier, required, current_level]}
+
+
+func get_road_demolition_cost() -> int:
+	return ROAD_DEMOLITION_COST
+
+
 func get_zone_cost(zone: String) -> int:
 	return int(ZONE_COSTS.get(zone, 10000))
 
@@ -202,8 +251,8 @@ func get_material_cost(zone: String) -> int:
 func get_upgrade_cost(zone: String, current_tier: int) -> int:
 	var t: int = maxi(1, current_tier)
 	if zone in ["residential", "commercial", "industrial"]:
-		return 8000 * t
-	var raw: float = float(get_zone_cost(zone)) * 0.55 * float(t)
+		return 22000 * t * t
+	var raw: float = float(get_zone_cost(zone)) * 0.75 * float(t * t)
 	return maxi(6000, int(roundf(raw / 1000.0)) * 1000)
 
 
@@ -233,6 +282,7 @@ func get_build_duration(zone: String, tier: int = 1, is_upgrade: bool = false) -
 		"telecom_5g": base = 12.0
 		"police", "fire_station": base = 14.0
 		"school": base = 14.5
+		"health_center": base = 18.0
 		"power_plant": base = 17.0
 		"city_hall": base = 20.0
 	if is_upgrade:
@@ -243,6 +293,10 @@ func get_build_duration(zone: String, tier: int = 1, is_upgrade: bool = false) -
 func get_tier_label(zone: String, tier: int) -> String:
 	var t: int = clampi(tier, 1, 3)
 	match zone:
+		"health_center":
+			if t == 1: return "Posto de Saúde"
+			if t == 2: return "Clínica Regional"
+			return "Hospital Geral"
 		"school":
 			if t == 1: return "Ensino Fundamental"
 			if t == 2: return "Ensino Médio"
@@ -380,6 +434,7 @@ func _collect_sources(lots: Array[Dictionary]) -> Dictionary:
 		"fire_station": [],
 		"park": [],
 		"school": [],
+		"health_center": [],
 	}
 	for lot in lots:
 		var z: String = String(lot.get("zone", "residential"))
@@ -411,6 +466,7 @@ func get_coverage_at(pos: Vector2) -> Dictionary:
 		"fire_station": false,
 		"park": false,
 		"school": false,
+		"health_center": false,
 	}
 	if buildings == null:
 		return out
@@ -464,6 +520,7 @@ func recalculate() -> void:
 	var cov_fire := 0
 	var cov_park := 0
 	var cov_school := 0
+	var cov_health := 0
 	var com_5g_bonus_jobs := 0.0
 	var rc_bus_bonus := 0.0
 	var rc_park_bonus := 0.0
@@ -477,6 +534,7 @@ func recalculate() -> void:
 		"police": 0,
 		"fire_station": 0,
 		"school": 0,
+		"health_center": 0,
 		"city_hall": 0,
 		"park": 0,
 	}
@@ -503,6 +561,7 @@ func recalculate() -> void:
 				if _is_covered_by_list(c, sources["police"]): cov_police += 1
 				if _is_covered_by_list(c, sources["fire_station"]): cov_fire += 1
 				if _is_covered_by_list(c, sources["school"]): cov_school += 1
+				if _is_covered_by_list(c, sources["health_center"]): cov_health += 1
 				if _is_covered_by_list(c, sources["bus_stop"]):
 					cov_bus += 1
 					rc_bus_bonus += float(tier)
@@ -575,6 +634,11 @@ func recalculate() -> void:
 				w_dem += 18 * tier
 				school_bonus += float(tier) * 4.5
 				up_public += 420 * tier
+			"health_center":
+				ind_jobs += 18 * tier
+				p_dem += 26 * tier
+				w_dem += 32 * tier
+				up_public += 1600 * tier
 			"city_hall":
 				com_jobs += 18 * tier
 				p_dem += 22 * tier
@@ -604,6 +668,7 @@ func recalculate() -> void:
 	transit_pct = int(roundf(float(cov_bus) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	park_pct = int(roundf(float(cov_park) / float(rc_count) * 100.0)) if rc_count > 0 else 0
 	education_pct = clampi(int(roundf((float(cov_school) / maxf(float(r_count), 1.0)) * 70.0 + school_bonus)), 0, 100) if r_count > 0 else 0
+	health_pct = int(roundf(float(cov_health) / float(r_count) * 100.0)) if r_count > 0 else 0
 
 	var power_ok: float = 1.0 if p_sup >= p_dem else clampf(float(p_sup) / maxf(float(p_dem), 1.0), 0.25, 1.0)
 	var water_ok: float = 1.0 if w_sup >= w_dem else clampf(float(w_sup) / maxf(float(w_dem), 1.0), 0.25, 1.0)
@@ -611,7 +676,8 @@ func recalculate() -> void:
 	var service_lift: float = minf(global_park_bonus, 14.0) + float(ch_max * 4) + float(education_pct) * 0.08 + float(safety_pct) * 0.05 + float(fire_cov_pct) * 0.04 + float(transit_pct) * 0.04 + float(telecom_pct) * 0.04
 
 	tax_happiness_delta = int(roundf(-tax_penalty))
-	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty)), 12, 100)
+	var health_penalty: float = float(100 - health_pct) * 0.16 if r_count > 0 else 0.0
+	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty - health_penalty)), 12, 100)
 	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
 	jobs = com_jobs + ind_jobs
 	power_supply = p_sup
@@ -640,16 +706,19 @@ func recalculate() -> void:
 	var global_mult: float = 1.0 + float(ch_max) * 0.15 + float(education_pct) * 0.0022
 	var total_mult: float = global_mult * tax_mult
 
-	var inc_res: int = int(roundf(base_r * total_mult))
-	var inc_com: int = int(roundf(base_c * total_mult))
-	var inc_ind: int = int(roundf(base_i * total_mult))
-	var inc_5g: int = int(roundf(bonus_5g * total_mult))
-	var inc_bus: int = int(roundf(bonus_bus * total_mult))
-	var inc_park: int = int(roundf(bonus_park * total_mult))
+	var inc_res: int = int(roundf(base_r * total_mult * ECONOMY_INCOME_MULTIPLIER))
+	var inc_com: int = int(roundf(base_c * total_mult * ECONOMY_INCOME_MULTIPLIER))
+	var inc_ind: int = int(roundf(base_i * total_mult * ECONOMY_INCOME_MULTIPLIER))
+	var inc_5g: int = int(roundf(bonus_5g * total_mult * ECONOMY_INCOME_MULTIPLIER))
+	var inc_bus: int = int(roundf(bonus_bus * total_mult * ECONOMY_INCOME_MULTIPLIER))
+	var inc_park: int = int(roundf(bonus_park * total_mult * ECONOMY_INCOME_MULTIPLIER))
 	monthly_income = inc_res + inc_com + inc_ind + inc_5g + inc_bus + inc_park
 
-	var up_roads: int = road_cnt * 280
-	var up_lots: int = lots.size() * 200
+	var up_roads: int = road_cnt * 1400
+	var up_lots: int = lots.size() * 650
+	up_industry = int(roundf(float(up_industry) * ECONOMY_OPERATING_COST_MULTIPLIER))
+	up_infra = int(roundf(float(up_infra) * ECONOMY_OPERATING_COST_MULTIPLIER))
+	up_public = int(roundf(float(up_public) * ECONOMY_OPERATING_COST_MULTIPLIER))
 	monthly_upkeep = up_roads + up_lots + up_industry + up_infra + up_public
 
 	_budget_breakdown = {
@@ -899,6 +968,7 @@ func get_snapshot() -> Dictionary:
 		"tax_happiness_delta": tax_happiness_delta,
 		"speed": speed,
 		"population": population,
+		"city_level": get_city_level(),
 		"jobs": jobs,
 		"power_supply": power_supply,
 		"power_demand": power_demand,
@@ -906,6 +976,7 @@ func get_snapshot() -> Dictionary:
 		"water_demand": water_demand,
 		"happiness": happiness,
 		"education_pct": education_pct,
+		"health_pct": health_pct,
 		"safety_pct": safety_pct,
 		"fire_cov_pct": fire_cov_pct,
 		"telecom_pct": telecom_pct,

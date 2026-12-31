@@ -73,12 +73,14 @@ const OVERLAY_ITEMS := [
 	{"id": "telecom_5g", "label": "5G", "color": Color("#38e8ff")},
 	{"id": "bus_stop", "label": "Ônibus", "color": Color("#3aa8e8")},
 	{"id": "school", "label": "Escola", "color": Color("#64d68c")},
+	{"id": "health_center", "label": "Saúde", "color": Color("#df6b75")},
 	{"id": "park", "label": "Parques", "color": Color("#56cf6e")},
 	{"id": "all", "label": "Todas", "color": Color("#ffd27a")},
 ]
 
 const SERVICE_BAR_DEFS := [
 	{"key": "education_pct", "zone": "school", "label": "Educação (Escola)", "color": Color("#64d68c")},
+	{"key": "health_pct", "zone": "health_center", "label": "Saúde (Hospital)", "color": Color("#df6b75")},
 	{"key": "safety_pct", "zone": "police", "label": "Segurança (Polícia)", "color": Color("#4e8cff")},
 	{"key": "fire_cov_pct", "zone": "fire_station", "label": "Bombeiros", "color": Color("#ff5b4a")},
 	{"key": "telecom_pct", "zone": "telecom_5g", "label": "Sinal 5G", "color": Color("#38e8ff")},
@@ -648,38 +650,39 @@ func _build_bottom_dock(root: Control) -> void:
 	roads_page.add_theme_constant_override("separation", 8)
 	roads_page.visible = false
 	sub_vbox.add_child(roads_page)
-	_add_tool_card(roads_page, "road", "Rua Urbana [2]", "R$ 5 mil • 0t", "Snap automático • máx. 5%", Color("#6db7ff"), 186.0)
-	_add_tool_card(roads_page, "bus_stop", "Parada de Ônibus", "R$ 8 mil • 5t", "+12% renda e humor no raio", Color("#3aa8e8"), 180.0)
+	_add_tool_card(roads_page, "road", "Rua Urbana [2]", "R$ 15 mil • 0t", "Snap automático • máx. 5%", Color("#6db7ff"), 186.0)
+	_add_tool_card(roads_page, "bus_stop", "Parada de Ônibus", "R$ 18 mil • 5t", "+12% renda e humor no raio", Color("#3aa8e8"), 180.0)
 	_submenu_pages["roads"] = roads_page
 
 	var zones_page := HBoxContainer.new()
 	zones_page.add_theme_constant_override("separation", 8)
 	zones_page.visible = false
 	sub_vbox.add_child(zones_page)
-	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 10 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
-	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 14 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
-	_add_tool_card(zones_page, "industrial", "Infra / Serv. [5]", "R$ 18 mil • 16t", "Água, energia e +6t/mês", Color("#f5a623"), 162.0)
+	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 25 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
+	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 40 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
+	_add_tool_card(zones_page, "industrial", "Infra / Serv. [5]", "R$ 45 mil • 16t", "Água, energia e +6t/mês", Color("#f5a623"), 162.0)
 	_submenu_pages["zones"] = zones_page
 
 	var industry_page := HBoxContainer.new()
 	industry_page.add_theme_constant_override("separation", 8)
 	industry_page.visible = false
 	sub_vbox.add_child(industry_page)
-	_add_tool_card(industry_page, "factory", "Fábrica", "R$ 22 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
-	_add_tool_card(industry_page, "materials_depot", "Depósito Mat.", "R$ 16 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
-	_add_tool_card(industry_page, "power_plant", "Central Energia", "R$ 28 mil • 22t", "Gera +380 MW por nível", Color("#ffd447"), 158.0)
-	_add_tool_card(industry_page, "telecom_5g", "Torre 5G", "R$ 20 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
+	_add_tool_card(industry_page, "factory", "Fábrica", "R$ 75 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
+	_add_tool_card(industry_page, "materials_depot", "Depósito Mat.", "R$ 35 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
+	_add_tool_card(industry_page, "power_plant", "Central Energia", "R$ 110 mil • 22t", "Gera +380 MW por nível", Color("#ffd447"), 158.0)
+	_add_tool_card(industry_page, "telecom_5g", "Torre 5G • Nv4", "R$ 95 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
 	_submenu_pages["industry"] = industry_page
 
 	var services_page := HBoxContainer.new()
 	services_page.add_theme_constant_override("separation", 8)
 	services_page.visible = false
 	sub_vbox.add_child(services_page)
-	_add_tool_card(services_page, "police", "Polícia", "R$ 24 mil • 18t", "Protege contra assaltos", Color("#4e8cff"), 148.0)
-	_add_tool_card(services_page, "fire_station", "Bombeiros", "R$ 24 mil • 18t", "Combate incêndios no raio", Color("#ff5b4a"), 148.0)
-	_add_tool_card(services_page, "school", "Escola", "R$ 22 mil • 20t", "Fund. → Médio → Campus", Color("#64d68c"), 148.0)
-	_add_tool_card(services_page, "city_hall", "Sede Governo", "R$ 45 mil • 35t", "Prefeitura • bônus global", Color("#e5be4f"), 152.0)
-	_add_tool_card(services_page, "park", "Parque / Praça", "R$ 9 mil • 6t", "Humor e valorização", Color("#56cf6e"), 144.0)
+	_add_tool_card(services_page, "police", "Polícia • Nv2", "R$ 90 mil • 18t", "Protege contra assaltos", Color("#4e8cff"), 148.0)
+	_add_tool_card(services_page, "fire_station", "Bombeiros • Nv3", "R$ 115 mil • 18t", "Combate incêndios no raio", Color("#ff5b4a"), 148.0)
+	_add_tool_card(services_page, "school", "Escola • Nv2", "R$ 100 mil • 20t", "Fund. → Médio → Campus", Color("#64d68c"), 148.0)
+	_add_tool_card(services_page, "health_center", "Saúde • Nv3", "R$ 150 mil • 35t", "Posto → Clínica → Hospital", Color("#df6b75"), 148.0)
+	_add_tool_card(services_page, "city_hall", "Sede Governo • Nv4", "R$ 200 mil • 35t", "Prefeitura • bônus global", Color("#e5be4f"), 152.0)
+	_add_tool_card(services_page, "park", "Parque / Praça", "R$ 25 mil • 6t", "Humor e valorização", Color("#56cf6e"), 144.0)
 	_submenu_pages["services"] = services_page
 
 	var layers_page := VBoxContainer.new()
@@ -1158,7 +1161,7 @@ func update_incidents(incidents: Array[Dictionary]) -> void:
 
 func update_simulation(snap: Dictionary, time_label: String, high_quality: bool, xray: bool, audio_muted: bool = false) -> void:
 	if _pop_lbl != null:
-		_pop_lbl.text = "Pop %d" % int(snap.get("population", 0))
+		_pop_lbl.text = "Pop %d • Nv%d" % [int(snap.get("population", 0)), int(snap.get("city_level", 1))]
 	if _emp_lbl != null:
 		_emp_lbl.text = "Emp %d" % int(snap.get("jobs", 0))
 	if _mw_lbl != null:
@@ -1177,9 +1180,10 @@ func update_simulation(snap: Dictionary, time_label: String, high_quality: bool,
 		var mat_prod: int = int(snap.get("materials_prod", 0))
 		_mat_lbl.text = "Mat %d/%d" % [mat_cur, mat_cap]
 		_mat_lbl.add_theme_color_override("font_color", COL_BAD if mat_cur < 20 else Color("#f6b26b"))
-		_mat_lbl.tooltip_text = "Materiais: %d / %d t (+%dt/mês)\nEducação: %d%% • Segurança: %d%% • Bombeiros: %d%%\n5G: %d%% • Transporte: %d%% • Parques: %d%%\nImpostos: %d%%" % [
+		_mat_lbl.tooltip_text = "Materiais: %d / %d t (+%dt/mês)\nEducação: %d%% • Saúde: %d%% • Segurança: %d%% • Bombeiros: %d%%\n5G: %d%% • Transporte: %d%% • Parques: %d%%\nImpostos: %d%%" % [
 			mat_cur, mat_cap, mat_prod,
 			int(snap.get("education_pct", 0)),
+			int(snap.get("health_pct", 0)),
 			int(snap.get("safety_pct", 0)),
 			int(snap.get("fire_cov_pct", 0)),
 			int(snap.get("telecom_pct", 0)),
