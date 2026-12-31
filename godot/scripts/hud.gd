@@ -1,6 +1,7 @@
 extends CanvasLayer
-## HUD estilo Cities: Skylines para PC: barra superior fina, dock inferior centralizada,
-## submenus flutuantes (Vias, Zonas e Camadas), barras R/C/I verticais e tema dark glass.
+## HUD estilo Cities: Skylines para PC: barra superior fina (com Materiais),
+## dock inferior centralizada, submenus (Vias, Zonas, Materiais, Servicos e Camadas),
+## alertas de assalto/incendio, mercado de materiais no inspetor e expansao [7].
 
 signal tool_changed(tool: String)
 signal zoom_requested(amount: float)
@@ -8,11 +9,16 @@ signal rotate_requested(motion: Vector2)
 signal time_requested()
 signal quality_requested()
 signal xray_requested()
+signal mute_requested()
 signal speed_requested(speed: int)
 signal save_requested()
 signal load_requested()
 signal upgrade_requested(lot_index: int)
 signal demolish_requested(lot_index: int)
+signal buy_tile_requested()
+signal buy_materials_requested(qty: int)
+signal sell_materials_requested(qty: int)
+signal dispatch_incident_requested(incident_id: int)
 
 const COL_PANEL_BG := Color(0.055, 0.082, 0.118, 0.88)
 const COL_SUBMENU_BG := Color(0.062, 0.094, 0.135, 0.94)
@@ -24,6 +30,8 @@ const COL_ACTIVE_BG := Color(0.10, 0.30, 0.32, 0.96)
 const COL_ACTIVE_BORDER := Color(0.22, 0.84, 0.64, 0.92)
 const COL_DANGER_BG := Color(0.38, 0.12, 0.13, 0.96)
 const COL_DANGER_BORDER := Color(0.95, 0.36, 0.34, 0.94)
+const COL_WARN_BG := Color(0.35, 0.24, 0.08, 0.94)
+const COL_WARN_BORDER := Color(0.95, 0.72, 0.26, 0.92)
 const COL_TEXT := Color("#eef6fb")
 const COL_MUTED := Color("#9ab4c6")
 const COL_GOOD := Color("#5ae6a2")
@@ -32,15 +40,27 @@ const COL_BAD := Color("#ff7b72")
 
 const TOOL_CATEGORY := {
 	"road": "roads",
+	"bus_stop": "roads",
 	"residential": "zones",
 	"commercial": "zones",
 	"industrial": "zones",
+	"factory": "industry",
+	"materials_depot": "industry",
+	"power_plant": "industry",
+	"telecom_5g": "industry",
+	"police": "services",
+	"fire_station": "services",
+	"school": "services",
+	"city_hall": "services",
+	"park": "services",
 }
 
 const MENU_TITLES := {
-	"roads": "VIAS E TRÂNSITO",
-	"zones": "ZONEAMENTO E SERVIÇOS",
-	"layers": "CAMADAS E AMBIENTE",
+	"roads": "VIAS E TRANSPORTE",
+	"zones": "ZONEAMENTO R / C / I",
+	"industry": "MATERIAIS, ENERGIA E 5G",
+	"services": "SERVIÇOS PÚBLICOS E LAZER",
+	"layers": "CAMADAS, AMBIENTE E ÁUDIO",
 }
 
 var _status: Label
@@ -49,6 +69,7 @@ var _pop_lbl: Label
 var _emp_lbl: Label
 var _mw_lbl: Label
 var _h2o_lbl: Label
+var _mat_lbl: Label
 var _happy_lbl: Label
 var _funds_lbl: Label
 var _net_lbl: Label
@@ -64,6 +85,8 @@ var _xray_card_btn: Button
 var _xray_card_sub: Label
 var _time_card_sub: Label
 var _qual_card_sub: Label
+var _mute_card_btn: Button
+var _mute_card_sub: Label
 
 var _speed_btns: Array[Button] = []
 var _tool_btns: Dictionary = {}
@@ -77,17 +100,35 @@ var _submenu_pages: Dictionary = {}
 var _open_menu := ""
 var _current_tool := "inspect"
 
+var _alerts_box: VBoxContainer
+
 var _inspector_panel: PanelContainer
 var _insp_title: Label
 var _insp_body: Label
+var _insp_lot_row: HBoxContainer
+var _insp_up_btn: Button
+var _insp_buy_btn: Button
+var _insp_market_box: VBoxContainer
+var _insp_market_lbl: Label
+var _insp_buy25_btn: Button
+var _insp_buy100_btn: Button
+var _insp_sell25_btn: Button
+var _insp_sell100_btn: Button
+var _insp_incident_box: VBoxContainer
+var _insp_incident_lbl: Label
+var _insp_dispatch_btn: Button
+var _insp_incident_id := -1
 var _insp_lot_idx := -1
 var _accumulated := 0.0
 
 var _style_btn_normal: StyleBoxFlat
 var _style_btn_hover: StyleBoxFlat
 var _style_btn_active: StyleBoxFlat
+var _style_btn_disabled: StyleBoxFlat
 var _style_btn_danger: StyleBoxFlat
 var _style_btn_danger_hover: StyleBoxFlat
+var _style_btn_warn: StyleBoxFlat
+var _style_btn_warn_hover: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -100,6 +141,7 @@ func _ready() -> void:
 	add_child(root)
 
 	_build_top_bar(root)
+	_build_alerts_stack(root)
 	_build_bottom_dock(root)
 	_build_inspector(root)
 	_build_camera_controls(root)
@@ -111,8 +153,11 @@ func _init_button_styles() -> void:
 	_style_btn_normal = _make_btn_style(COL_BTN_BG, COL_BTN_BORDER, 7)
 	_style_btn_hover = _make_btn_style(COL_BTN_HOVER, Color(0.45, 0.72, 0.84, 0.58), 7)
 	_style_btn_active = _make_btn_style(COL_ACTIVE_BG, COL_ACTIVE_BORDER, 7)
+	_style_btn_disabled = _make_btn_style(Color(0.09, 0.12, 0.16, 0.65), Color(0.28, 0.36, 0.44, 0.28), 7)
 	_style_btn_danger = _make_btn_style(COL_DANGER_BG, COL_DANGER_BORDER, 7)
 	_style_btn_danger_hover = _make_btn_style(Color(0.46, 0.15, 0.16, 0.96), Color(1.0, 0.44, 0.42, 0.95), 7)
+	_style_btn_warn = _make_btn_style(COL_WARN_BG, COL_WARN_BORDER, 7)
+	_style_btn_warn_hover = _make_btn_style(Color(0.46, 0.31, 0.10, 0.96), Color(1.0, 0.82, 0.36, 0.95), 7)
 
 
 func _make_panel_style(bg: Color, border: Color, radius: int, pad_h: int, pad_v: int) -> StyleBoxFlat:
@@ -131,7 +176,7 @@ func _make_panel_style(bg: Color, border: Color, radius: int, pad_h: int, pad_v:
 	return s
 
 
-func _make_btn_style(bg: Color, border: Color, radius: int, pad_h: int = 10, pad_v: int = 5) -> StyleBoxFlat:
+func _make_btn_style(bg: Color, border: Color, radius: int, pad_h: int = 8, pad_v: int = 5) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
@@ -149,9 +194,11 @@ func _apply_btn_style(btn: Button, normal: StyleBoxFlat, hover: StyleBoxFlat, fo
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", hover)
 	btn.add_theme_stylebox_override("focus", normal)
+	btn.add_theme_stylebox_override("disabled", _style_btn_disabled)
 	btn.add_theme_color_override("font_color", font_col)
 	btn.add_theme_color_override("font_hover_color", COL_TEXT)
 	btn.add_theme_color_override("font_pressed_color", COL_TEXT)
+	btn.add_theme_color_override("font_disabled_color", Color("#6d8291"))
 
 
 func _make_vsep(height: float = 20.0) -> VSeparator:
@@ -161,7 +208,7 @@ func _make_vsep(height: float = 20.0) -> VSeparator:
 	line.thickness = 1
 	line.vertical = true
 	sep.add_theme_stylebox_override("separator", line)
-	sep.custom_minimum_size = Vector2(8, height)
+	sep.custom_minimum_size = Vector2(6, height)
 	sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return sep
 
@@ -200,45 +247,59 @@ func _build_top_bar(root: Control) -> void:
 	header.offset_top = 10.0
 	header.offset_bottom = 48.0
 	header.grow_vertical = Control.GROW_DIRECTION_END
-	header.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL_BG, COL_BORDER, 9, 14, 5))
+	header.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL_BG, COL_BORDER, 9, 12, 5))
 	root.add_child(header)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 8)
 	header.add_child(row)
 
-	var brand := _make_label(row, "URBARYS", 15, Color("#f4f9fd"))
-	brand.custom_minimum_size = Vector2(74, 0)
+	var brand := _make_label(row, "URBARYS", 14, Color("#f4f9fd"))
+	brand.custom_minimum_size = Vector2(68, 0)
 	row.add_child(_make_vsep(18.0))
 
-	_pop_lbl = _make_label(row, "Pop 0", 12, COL_TEXT)
-	_emp_lbl = _make_label(row, "Emp 0", 12, Color("#b9d2e2"))
+	_pop_lbl = _make_label(row, "Pop 0", 11, COL_TEXT)
+	_emp_lbl = _make_label(row, "Emp 0", 11, Color("#b9d2e2"))
 	row.add_child(_make_vsep(18.0))
-	_mw_lbl = _make_label(row, "MW 0/0", 12, COL_WARN)
-	_h2o_lbl = _make_label(row, "H2O 0/0", 12, Color("#8ed6ff"))
-	_happy_lbl = _make_label(row, "100%", 12, COL_GOOD)
+	_mw_lbl = _make_label(row, "MW 0/0", 11, COL_WARN)
+	_h2o_lbl = _make_label(row, "H2O 0/0", 11, Color("#8ed6ff"))
+	_mat_lbl = _make_label(row, "Mat 140/250", 11, Color("#f6b26b"))
+	_mat_lbl.tooltip_text = "Estoque de materiais de construção (Fábricas produzem; Depósito compra/vende)"
+	_happy_lbl = _make_label(row, "84%", 11, COL_GOOD)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(spacer)
 
-	var compact_norm := _make_btn_style(Color(0.10, 0.145, 0.20, 0.72), Color(0.36, 0.52, 0.66, 0.24), 6, 8, 3)
-	var compact_hov := _make_btn_style(COL_BTN_HOVER, Color(0.45, 0.72, 0.84, 0.58), 6, 8, 3)
+	var compact_norm := _make_btn_style(Color(0.10, 0.145, 0.20, 0.72), Color(0.36, 0.52, 0.66, 0.24), 6, 7, 3)
+	var compact_hov := _make_btn_style(COL_BTN_HOVER, Color(0.45, 0.72, 0.84, 0.58), 6, 7, 3)
 
-	_time_top_btn = _make_text_btn(row, "Tarde [T]", Vector2(72, 26), 11, time_requested.emit)
+	_time_top_btn = _make_text_btn(row, "Tarde [T]", Vector2(68, 26), 11, time_requested.emit)
 	_apply_btn_style(_time_top_btn, compact_norm, compact_hov, Color("#d9e7f0"))
-	_qual_top_btn = _make_text_btn(row, "GT730 [F3]", Vector2(76, 26), 11, quality_requested.emit)
+	_qual_top_btn = _make_text_btn(row, "GT730 [F3]", Vector2(72, 26), 11, quality_requested.emit)
 	_apply_btn_style(_qual_top_btn, compact_norm, compact_hov, Color("#d9e7f0"))
-	var save_btn := _make_text_btn(row, "Salvar [F5]", Vector2(76, 26), 11, save_requested.emit)
+	var save_btn := _make_text_btn(row, "Salvar [F5]", Vector2(72, 26), 11, save_requested.emit)
 	_apply_btn_style(save_btn, compact_norm, compact_hov, Color("#d9e7f0"))
-	var load_btn := _make_text_btn(row, "Abrir [F9]", Vector2(72, 26), 11, load_requested.emit)
+	var load_btn := _make_text_btn(row, "Abrir [F9]", Vector2(66, 26), 11, load_requested.emit)
 	_apply_btn_style(load_btn, compact_norm, compact_hov, Color("#d9e7f0"))
 
 	row.add_child(_make_vsep(18.0))
-	_fps = _make_label(row, "-- FPS • -- draws", 11, Color("#99bfd0"))
-	_fps.custom_minimum_size = Vector2(150, 0)
+	_fps = _make_label(row, "-- FPS • -- drw", 11, Color("#99bfd0"))
+	_fps.custom_minimum_size = Vector2(142, 0)
 	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+func _build_alerts_stack(root: Control) -> void:
+	_alerts_box = VBoxContainer.new()
+	_alerts_box.name = "AlertsBox"
+	_alerts_box.anchor_left = 0.0
+	_alerts_box.anchor_top = 0.0
+	_alerts_box.offset_left = 12.0
+	_alerts_box.offset_top = 58.0
+	_alerts_box.add_theme_constant_override("separation", 6)
+	_alerts_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_alerts_box)
 
 
 func _build_bottom_dock(root: Control) -> void:
@@ -248,10 +309,6 @@ func _build_bottom_dock(root: Control) -> void:
 	bottom_margin.anchor_right = 1.0
 	bottom_margin.anchor_top = 1.0
 	bottom_margin.anchor_bottom = 1.0
-	bottom_margin.offset_left = 0.0
-	bottom_margin.offset_right = 0.0
-	bottom_margin.offset_top = 0.0
-	bottom_margin.offset_bottom = 0.0
 	bottom_margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bottom_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_margin.add_theme_constant_override("margin_bottom", 12)
@@ -264,7 +321,6 @@ func _build_bottom_dock(root: Control) -> void:
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_margin.add_child(stack)
 
-	# 1) Submenu flutuante (acima da pílula de status)
 	var submenu_center := CenterContainer.new()
 	submenu_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(submenu_center)
@@ -290,32 +346,56 @@ func _build_bottom_dock(root: Control) -> void:
 	roads_page.add_theme_constant_override("separation", 8)
 	roads_page.visible = false
 	sub_vbox.add_child(roads_page)
-	_add_tool_card(roads_page, "road", "Rua Urbana [2]", "R$ 5 mil", "Snap automático • máx. 5%", Color("#6db7ff"), 215.0)
+	_add_tool_card(roads_page, "road", "Rua Urbana [2]", "R$ 5 mil • 0t", "Snap automático • máx. 5%", Color("#6db7ff"), 186.0)
+	_add_tool_card(roads_page, "bus_stop", "Parada de Ônibus", "R$ 8 mil • 5t", "+12% renda e humor no raio", Color("#3aa8e8"), 180.0)
 	_submenu_pages["roads"] = roads_page
 
 	var zones_page := HBoxContainer.new()
 	zones_page.add_theme_constant_override("separation", 8)
 	zones_page.visible = false
 	sub_vbox.add_child(zones_page)
-	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 10 mil", "Moradia e população", Color("#4cd964"), 156.0)
-	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 14 mil", "Empregos e receita", Color("#3ba8ff"), 156.0)
-	_add_tool_card(zones_page, "industrial", "Infra / Serv. [5]", "R$ 18 mil", "Energia e água", Color("#f5a623"), 156.0)
+	_add_tool_card(zones_page, "residential", "Residencial [3]", "R$ 10 mil • 12t", "Moradia e população", Color("#4cd964"), 162.0)
+	_add_tool_card(zones_page, "commercial", "Comercial [4]", "R$ 14 mil • 18t", "Empregos e receita", Color("#3ba8ff"), 162.0)
+	_add_tool_card(zones_page, "industrial", "Infra / Serv. [5]", "R$ 18 mil • 16t", "Água, energia e +6t/mês", Color("#f5a623"), 162.0)
 	_submenu_pages["zones"] = zones_page
+
+	var industry_page := HBoxContainer.new()
+	industry_page.add_theme_constant_override("separation", 8)
+	industry_page.visible = false
+	sub_vbox.add_child(industry_page)
+	_add_tool_card(industry_page, "factory", "Fábrica", "R$ 22 mil • 0t", "Produz +22t mat/mês", Color("#e08b46"), 158.0)
+	_add_tool_card(industry_page, "materials_depot", "Depósito Mat.", "R$ 16 mil • 0t", "Compra/venda e +200t", Color("#f0b83e"), 158.0)
+	_add_tool_card(industry_page, "power_plant", "Central Energia", "R$ 28 mil • 22t", "Gera +380 MW por nível", Color("#ffd447"), 158.0)
+	_add_tool_card(industry_page, "telecom_5g", "Torre 5G", "R$ 20 mil • 16t", "+30% comércio no raio", Color("#38e8ff"), 158.0)
+	_submenu_pages["industry"] = industry_page
+
+	var services_page := HBoxContainer.new()
+	services_page.add_theme_constant_override("separation", 8)
+	services_page.visible = false
+	sub_vbox.add_child(services_page)
+	_add_tool_card(services_page, "police", "Polícia", "R$ 24 mil • 18t", "Protege contra assaltos", Color("#4e8cff"), 148.0)
+	_add_tool_card(services_page, "fire_station", "Bombeiros", "R$ 24 mil • 18t", "Combate incêndios no raio", Color("#ff5b4a"), 148.0)
+	_add_tool_card(services_page, "school", "Escola", "R$ 22 mil • 20t", "Fund. → Médio → Campus", Color("#64d68c"), 148.0)
+	_add_tool_card(services_page, "city_hall", "Sede Governo", "R$ 45 mil • 35t", "Prefeitura • bônus global", Color("#e5be4f"), 152.0)
+	_add_tool_card(services_page, "park", "Parque / Praça", "R$ 9 mil • 6t", "Humor e valorização", Color("#56cf6e"), 144.0)
+	_submenu_pages["services"] = services_page
 
 	var layers_page := HBoxContainer.new()
 	layers_page.add_theme_constant_override("separation", 8)
 	layers_page.visible = false
 	sub_vbox.add_child(layers_page)
-	var xray_pair: Array = _add_action_card(layers_page, "Raio-X Subsolo [U]", "Inativo", "Exibe redes subterrâneas", Color("#45d9f2"), 166.0, xray_requested.emit)
+	var xray_pair: Array = _add_action_card(layers_page, "Raio-X Subsolo [U]", "Inativo", "Exibe redes subterrâneas", Color("#45d9f2"), 158.0, xray_requested.emit)
 	_xray_card_btn = xray_pair[0]
 	_xray_card_sub = xray_pair[1]
-	var time_pair: Array = _add_action_card(layers_page, "Período [T]", "Tarde", "Alterna luz e clima", Color("#ffd27a"), 150.0, time_requested.emit)
+	var time_pair: Array = _add_action_card(layers_page, "Período [T]", "Tarde", "Alterna luz e clima", Color("#ffd27a"), 146.0, time_requested.emit)
 	_time_card_sub = time_pair[1]
-	var qual_pair: Array = _add_action_card(layers_page, "Qualidade [F3]", "GT730", "Sombras e bloom HDR", Color("#9be0b5"), 150.0, quality_requested.emit)
+	var qual_pair: Array = _add_action_card(layers_page, "Qualidade [F3]", "GT730", "Sombras e bloom HDR", Color("#9be0b5"), 146.0, quality_requested.emit)
 	_qual_card_sub = qual_pair[1]
+	var mute_pair: Array = _add_action_card(layers_page, "Áudio [M]", "Ativo", "Efeitos sonoros do jogo", Color("#c6a4ff"), 146.0, mute_requested.emit)
+	_mute_card_btn = mute_pair[0]
+	_mute_card_sub = mute_pair[1]
 	_submenu_pages["layers"] = layers_page
 
-	# 2) Pílula discreta de status (logo acima da dock)
 	var status_center := CenterContainer.new()
 	status_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(status_center)
@@ -327,21 +407,19 @@ func _build_bottom_dock(root: Control) -> void:
 	_status = _make_label(status_pill, "Cidade inicial carregada", 12, Color("#deedf6"))
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	# 3) Dock principal centralizada
 	var dock_center := CenterContainer.new()
 	dock_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(dock_center)
 
 	var dock := PanelContainer.new()
 	dock.name = "BottomDock"
-	dock.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL_BG, COL_BORDER, 12, 12, 8))
+	dock.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL_BG, COL_BORDER, 12, 10, 8))
 	dock_center.add_child(dock)
 
 	var dock_row := HBoxContainer.new()
-	dock_row.add_theme_constant_override("separation", 10)
+	dock_row.add_theme_constant_override("separation", 7)
 	dock.add_child(dock_row)
 
-	# Bloco esquerdo: Data + velocidade + barras R/C/I verticais
 	var time_box := VBoxContainer.new()
 	time_box.add_theme_constant_override("separation", 3)
 	time_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -354,7 +432,7 @@ func _build_bottom_dock(root: Control) -> void:
 	spd_row.add_theme_constant_override("separation", 3)
 	time_box.add_child(spd_row)
 	for s_pair in [["||", 0], ["1x", 1], ["2x", 2], ["3x", 3]]:
-		var sb := _make_text_btn(spd_row, String(s_pair[0]), Vector2(28, 24), 11, _on_speed_btn.bind(int(s_pair[1])))
+		var sb := _make_text_btn(spd_row, String(s_pair[0]), Vector2(26, 24), 11, _on_speed_btn.bind(int(s_pair[1])))
 		_speed_btns.append(sb)
 
 	var rci_row := HBoxContainer.new()
@@ -367,29 +445,33 @@ func _build_bottom_dock(root: Control) -> void:
 
 	dock_row.add_child(_make_vsep(36.0))
 
-	# Bloco central: Explorar + abas de submenu
-	var inspect_btn := _make_text_btn(dock_row, "Explorar [1]", Vector2(96, 38), 12, func() -> void: _select("inspect"))
+	var inspect_btn := _make_text_btn(dock_row, "Explorar [1]", Vector2(82, 38), 11, func() -> void: _select("inspect"))
 	_tool_btns["inspect"] = inspect_btn
 
-	_add_cat_button(dock_row, "roads", "Vias", 74.0)
-	_add_cat_button(dock_row, "zones", "Zonas", 78.0)
-	_add_cat_button(dock_row, "layers", "Camadas", 96.0)
+	_add_cat_button(dock_row, "roads", "Vias", 58.0)
+	_add_cat_button(dock_row, "zones", "Zonas", 64.0)
+	_add_cat_button(dock_row, "industry", "Materiais", 84.0)
+	_add_cat_button(dock_row, "services", "Serviços", 78.0)
+	_add_cat_button(dock_row, "layers", "Camadas", 80.0)
+
+	var expand_btn := _make_text_btn(dock_row, "Áreas [7]", Vector2(72, 38), 11, func() -> void: _select("expand"))
+	_tool_btns["expand"] = expand_btn
+	_tool_accents["expand"] = Color("#38d39f")
 
 	dock_row.add_child(_make_vsep(36.0))
 
-	# Bloco direito: Caixa + Demolir
 	var cash_box := VBoxContainer.new()
 	cash_box.add_theme_constant_override("separation", 0)
 	cash_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	cash_box.custom_minimum_size = Vector2(96, 0)
+	cash_box.custom_minimum_size = Vector2(92, 0)
 	dock_row.add_child(cash_box)
 
-	_funds_lbl = _make_label(cash_box, "R$ 0 mil", 14, COL_TEXT)
+	_funds_lbl = _make_label(cash_box, "R$ 0 mil", 13, COL_TEXT)
 	_funds_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_net_lbl = _make_label(cash_box, "+0", 11, COL_GOOD)
 	_net_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-	var bulldoze_btn := _make_text_btn(dock_row, "Demolir [6]", Vector2(92, 38), 12, func() -> void: _select("bulldoze"))
+	var bulldoze_btn := _make_text_btn(dock_row, "Demolir [6]", Vector2(80, 38), 11, func() -> void: _select("bulldoze"))
 	_tool_btns["bulldoze"] = bulldoze_btn
 
 
@@ -425,7 +507,7 @@ func _build_vertical_rci(parent: Node, tag: String, col: Color, tip: String) -> 
 
 
 func _add_cat_button(parent: Node, menu_id: String, base_label: String, width: float) -> void:
-	var b := _make_text_btn(parent, "%s ▴" % base_label, Vector2(width, 38), 12, _toggle_menu.bind(menu_id))
+	var b := _make_text_btn(parent, "%s ▴" % base_label, Vector2(width, 38), 11, _toggle_menu.bind(menu_id))
 	_cat_btns[menu_id] = b
 	_cat_labels[menu_id] = base_label
 
@@ -454,8 +536,8 @@ func _build_card_shell(parent: Node, title: String, subtitle: String, desc: Stri
 	var pad := MarginContainer.new()
 	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pad.add_theme_constant_override("margin_left", 10)
-	pad.add_theme_constant_override("margin_right", 10)
+	pad.add_theme_constant_override("margin_left", 9)
+	pad.add_theme_constant_override("margin_right", 9)
 	pad.add_theme_constant_override("margin_top", 6)
 	pad.add_theme_constant_override("margin_bottom", 6)
 	inner.add_child(pad)
@@ -467,10 +549,8 @@ func _build_card_shell(parent: Node, title: String, subtitle: String, desc: Stri
 
 	var t_lbl := _make_label(txt, title, 12, COL_TEXT)
 	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var s_lbl := _make_label(txt, subtitle, 11, accent.lightened(0.25))
+	var s_lbl := _make_label(txt, subtitle, 10, accent.lightened(0.25))
 	s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
 	var d_lbl := _make_label(txt, desc, 10, COL_MUTED)
 	d_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -492,7 +572,7 @@ func _build_inspector(root: Control) -> void:
 	_inspector_panel.name = "InspectorPanel"
 	_inspector_panel.anchor_left = 1.0
 	_inspector_panel.anchor_right = 1.0
-	_inspector_panel.offset_left = -280.0
+	_inspector_panel.offset_left = -304.0
 	_inspector_panel.offset_right = -12.0
 	_inspector_panel.offset_top = 58.0
 	_inspector_panel.visible = false
@@ -512,17 +592,54 @@ func _build_inspector(root: Control) -> void:
 
 	_insp_body = _make_label(iv, "", 12, Color("#bdd3e1"))
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 8)
-	iv.add_child(btn_row)
+	# Bloco de emergencia (assalto / incendio no lote inspecionado)
+	_insp_incident_box = VBoxContainer.new()
+	_insp_incident_box.visible = false
+	_insp_incident_box.add_theme_constant_override("separation", 5)
+	iv.add_child(_insp_incident_box)
+	_insp_incident_lbl = _make_label(_insp_incident_box, "", 12, COL_WARN)
+	_insp_dispatch_btn = _make_text_btn(_insp_incident_box, "Despachar Equipe", Vector2(220, 30), 12, _on_insp_dispatch)
+	_apply_btn_style(_insp_dispatch_btn, _style_btn_warn, _style_btn_warn_hover, Color("#fff5dc"))
 
-	var up_btn := _make_text_btn(btn_row, "Evoluir", Vector2(106, 30), 12, _on_insp_upgrade)
-	up_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_apply_btn_style(up_btn, _style_btn_active, _make_btn_style(Color(0.14, 0.39, 0.40, 0.96), COL_ACTIVE_BORDER, 7), COL_TEXT)
+	# Bloco do Mercado de Materiais (visivel no Deposito de Materiais)
+	_insp_market_box = VBoxContainer.new()
+	_insp_market_box.visible = false
+	_insp_market_box.add_theme_constant_override("separation", 5)
+	iv.add_child(_insp_market_box)
+	_insp_market_lbl = _make_label(_insp_market_box, "MERCADO DE MATERIAIS", 11, Color("#f6c563"))
 
-	var del_btn := _make_text_btn(btn_row, "Demolir", Vector2(106, 30), 12, _on_insp_demolish)
-	del_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var buy_row := HBoxContainer.new()
+	buy_row.add_theme_constant_override("separation", 6)
+	_insp_market_box.add_child(buy_row)
+	_insp_buy25_btn = _make_text_btn(buy_row, "Comprar +25t", Vector2(126, 28), 11, func() -> void: buy_materials_requested.emit(25))
+	_insp_buy25_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_insp_buy100_btn = _make_text_btn(buy_row, "Comprar +100t", Vector2(126, 28), 11, func() -> void: buy_materials_requested.emit(100))
+	_insp_buy100_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var sell_row := HBoxContainer.new()
+	sell_row.add_theme_constant_override("separation", 6)
+	_insp_market_box.add_child(sell_row)
+	_insp_sell25_btn = _make_text_btn(sell_row, "Vender -25t", Vector2(126, 28), 11, func() -> void: sell_materials_requested.emit(25))
+	_insp_sell25_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_btn_style(_insp_sell25_btn, _style_btn_warn, _style_btn_warn_hover, Color("#fff2cc"))
+	_insp_sell100_btn = _make_text_btn(sell_row, "Vender -100t", Vector2(126, 28), 11, func() -> void: sell_materials_requested.emit(100))
+	_insp_sell100_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_btn_style(_insp_sell100_btn, _style_btn_warn, _style_btn_warn_hover, Color("#fff2cc"))
+
+	_insp_lot_row = HBoxContainer.new()
+	_insp_lot_row.add_theme_constant_override("separation", 8)
+	iv.add_child(_insp_lot_row)
+
+	_insp_up_btn = _make_text_btn(_insp_lot_row, "Evoluir", Vector2(138, 30), 11, _on_insp_upgrade)
+	_insp_up_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_btn_style(_insp_up_btn, _style_btn_active, _make_btn_style(Color(0.14, 0.39, 0.40, 0.96), COL_ACTIVE_BORDER, 7), COL_TEXT)
+
+	var del_btn := _make_text_btn(_insp_lot_row, "Demolir", Vector2(88, 30), 11, _on_insp_demolish)
 	_apply_btn_style(del_btn, _style_btn_danger, _style_btn_danger_hover, Color("#ffd7d4"))
+
+	_insp_buy_btn = _make_text_btn(iv, "Comprar Área", Vector2(220, 34), 12, func() -> void: buy_tile_requested.emit())
+	_insp_buy_btn.visible = false
+	_apply_btn_style(_insp_buy_btn, _style_btn_active, _make_btn_style(Color(0.14, 0.39, 0.40, 0.96), COL_ACTIVE_BORDER, 7), COL_TEXT)
 
 
 func _build_camera_controls(root: Control) -> void:
@@ -544,8 +661,8 @@ func _build_camera_controls(root: Control) -> void:
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	cam_panel.add_child(actions)
 
-	_make_text_btn(actions, "+", Vector2(34, 34), 15, func() -> void: zoom_requested.emit(-14.0))
-	_make_text_btn(actions, "-", Vector2(34, 34), 15, func() -> void: zoom_requested.emit(14.0))
+	_make_text_btn(actions, "+", Vector2(34, 34), 15, func() -> void: zoom_requested.emit(-24.0))
+	_make_text_btn(actions, "-", Vector2(34, 34), 15, func() -> void: zoom_requested.emit(24.0))
 	_make_text_btn(actions, "<", Vector2(34, 34), 13, func() -> void: rotate_requested.emit(Vector2(65, 0)))
 	_make_text_btn(actions, ">", Vector2(34, 34), 13, func() -> void: rotate_requested.emit(Vector2(-65, 0)))
 
@@ -611,13 +728,18 @@ func _on_insp_demolish() -> void:
 		demolish_requested.emit(_insp_lot_idx)
 
 
+func _on_insp_dispatch() -> void:
+	if _insp_incident_id >= 0:
+		dispatch_incident_requested.emit(_insp_incident_id)
+
+
 func select_tool(tool: String) -> void:
 	_select(tool)
 
 
 func _select(tool: String) -> void:
 	_current_tool = tool
-	if tool == "inspect" or tool == "bulldoze":
+	if tool == "inspect" or tool == "bulldoze" or tool == "expand":
 		_set_open_menu("")
 	elif TOOL_CATEGORY.has(tool):
 		_set_open_menu(String(TOOL_CATEGORY[tool]))
@@ -631,39 +753,89 @@ func set_status(message: String) -> void:
 		_status.text = message
 
 
-func update_simulation(snap: Dictionary, time_label: String, high_quality: bool, xray: bool) -> void:
+func update_incidents(incidents: Array[Dictionary]) -> void:
+	if _alerts_box == null:
+		return
+	for child in _alerts_box.get_children():
+		_alerts_box.remove_child(child)
+		child.queue_free()
+
+	for inc in incidents:
+		var is_fire: bool = String(inc.get("type", "fire")) == "fire"
+		var covered: bool = bool(inc.get("covered", false))
+		var inc_id: int = int(inc.get("id", -1))
+		var cost_k: int = int(int(inc.get("resolve_cost", 2000)) / 1000)
+
+		var panel := PanelContainer.new()
+		var border_col: Color = Color("#ff5b4a") if is_fire else Color("#4e9bff")
+		panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.08, 0.09, 0.92), border_col, 8, 10, 6))
+		_alerts_box.add_child(panel)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		panel.add_child(row)
+
+		var lbl_txt: String
+		if covered:
+			var rem_auto: int = maxi(1, int(ceilf(float(inc.get("auto_timer", 4.0)))))
+			lbl_txt = "%s • equipe a caminho (%ds)" % [String(inc.get("title", "Ocorrência")), rem_auto]
+		else:
+			var rem: int = maxi(0, int(ceilf(float(inc.get("timer", 20.0)))))
+			lbl_txt = "%s • SEM cobertura • %ds" % [String(inc.get("title", "Ocorrência")), rem]
+
+		_make_label(row, lbl_txt, 11, Color("#ffe9d6") if not covered else COL_GOOD)
+
+		if not covered:
+			var act_btn := _make_text_btn(row, "Atender (R$ %dk)" % cost_k, Vector2(106, 24), 10, func() -> void: dispatch_incident_requested.emit(inc_id))
+			_apply_btn_style(act_btn, _style_btn_danger if is_fire else _style_btn_warn, _style_btn_danger_hover if is_fire else _style_btn_warn_hover, COL_TEXT)
+
+
+func update_simulation(snap: Dictionary, time_label: String, high_quality: bool, xray: bool, audio_muted: bool = false) -> void:
 	if _pop_lbl != null:
-		_pop_lbl.text = "Pop %d" % int(snap["population"])
+		_pop_lbl.text = "Pop %d" % int(snap.get("population", 0))
 	if _emp_lbl != null:
-		_emp_lbl.text = "Emp %d" % int(snap["jobs"])
+		_emp_lbl.text = "Emp %d" % int(snap.get("jobs", 0))
 	if _mw_lbl != null:
-		var mw_d: int = int(snap["power_demand"])
-		var mw_s: int = int(snap["power_supply"])
+		var mw_d: int = int(snap.get("power_demand", 0))
+		var mw_s: int = int(snap.get("power_supply", 0))
 		_mw_lbl.text = "MW %d/%d" % [mw_d, mw_s]
 		_mw_lbl.add_theme_color_override("font_color", COL_BAD if mw_d > mw_s else COL_WARN)
 	if _h2o_lbl != null:
-		var h2o_d: int = int(snap["water_demand"])
-		var h2o_s: int = int(snap["water_supply"])
+		var h2o_d: int = int(snap.get("water_demand", 0))
+		var h2o_s: int = int(snap.get("water_supply", 0))
 		_h2o_lbl.text = "H2O %d/%d" % [h2o_d, h2o_s]
 		_h2o_lbl.add_theme_color_override("font_color", COL_BAD if h2o_d > h2o_s else Color("#8ed6ff"))
+	if _mat_lbl != null:
+		var mat_cur: int = int(snap.get("materials", 0))
+		var mat_cap: int = int(snap.get("materials_cap", 250))
+		var mat_prod: int = int(snap.get("materials_prod", 0))
+		_mat_lbl.text = "Mat %d/%d" % [mat_cur, mat_cap]
+		_mat_lbl.add_theme_color_override("font_color", COL_BAD if mat_cur < 20 else Color("#f6b26b"))
+		_mat_lbl.tooltip_text = "Materiais: %d / %d t (+%dt/mês)\nEducação: %d%% • Segurança: %d%% • Bombeiros: %d%% • 5G: %d%%" % [
+			mat_cur, mat_cap, mat_prod,
+			int(snap.get("education_pct", 0)),
+			int(snap.get("safety_pct", 0)),
+			int(snap.get("fire_cov_pct", 0)),
+			int(snap.get("telecom_pct", 0)),
+		]
 	if _happy_lbl != null:
-		var hap: int = int(snap["happiness"])
+		var hap: int = int(snap.get("happiness", 80))
 		_happy_lbl.text = "%d%%" % hap
 		var hap_col: Color = COL_GOOD if hap >= 75 else (COL_WARN if hap >= 45 else COL_BAD)
 		_happy_lbl.add_theme_color_override("font_color", hap_col)
 	if _funds_lbl != null:
-		_funds_lbl.text = "R$ %d mil" % int(int(snap["funds"]) / 1000)
+		_funds_lbl.text = "R$ %d mil" % int(int(snap.get("funds", 0)) / 1000)
 	if _net_lbl != null:
-		var net: int = int(snap["net"])
+		var net: int = int(snap.get("net", 0))
 		var sign_s: String = "+" if net >= 0 else ""
 		_net_lbl.text = "%s%d" % [sign_s, net]
 		_net_lbl.add_theme_color_override("font_color", COL_GOOD if net >= 0 else COL_BAD)
 	if _date_lbl != null:
-		_date_lbl.text = "%02d/%d" % [int(snap["month"]), int(snap["year"])]
+		_date_lbl.text = "%02d/%d" % [int(snap.get("month", 1)), int(snap.get("year", 2026))]
 	if _r_bar != null:
-		var dr: float = float(snap["demand_r"]) * 100.0
-		var dc: float = float(snap["demand_c"]) * 100.0
-		var di: float = float(snap["demand_i"]) * 100.0
+		var dr: float = float(snap.get("demand_r", 0.5)) * 100.0
+		var dc: float = float(snap.get("demand_c", 0.5)) * 100.0
+		var di: float = float(snap.get("demand_i", 0.5)) * 100.0
 		_r_bar.value = dr
 		_c_bar.value = dc
 		_i_bar.value = di
@@ -683,12 +855,13 @@ func update_simulation(snap: Dictionary, time_label: String, high_quality: bool,
 	if _xray_card_sub != null:
 		_xray_card_sub.text = "Ativo" if xray else "Inativo"
 	if _xray_card_btn != null:
-		if xray:
-			_apply_btn_style(_xray_card_btn, _style_btn_active, _style_btn_active, COL_TEXT)
-		else:
-			_apply_btn_style(_xray_card_btn, _style_btn_normal, _style_btn_hover, COL_TEXT)
+		_apply_btn_style(_xray_card_btn, _style_btn_active if xray else _style_btn_normal, _style_btn_active if xray else _style_btn_hover, COL_TEXT)
+	if _mute_card_sub != null:
+		_mute_card_sub.text = "Mudo" if audio_muted else "Ativo"
+	if _mute_card_btn != null:
+		_apply_btn_style(_mute_card_btn, _style_btn_danger if audio_muted else _style_btn_normal, _style_btn_danger_hover if audio_muted else _style_btn_hover, COL_TEXT)
 
-	var spd: int = int(snap["speed"])
+	var spd: int = int(snap.get("speed", 1))
 	for i in range(_speed_btns.size()):
 		var sb: Button = _speed_btns[i]
 		if i == spd:
@@ -697,18 +870,86 @@ func update_simulation(snap: Dictionary, time_label: String, high_quality: bool,
 			_apply_btn_style(sb, _style_btn_normal, _style_btn_hover, Color("#cfe0ec"))
 
 
-func show_inspector(lot_idx: int, title: String, details: String) -> void:
+func show_inspector(lot_idx: int, title: String, details: String, upgrade_label: String = "Evoluir", can_upgrade: bool = true) -> void:
 	_insp_lot_idx = lot_idx
 	if _insp_title != null:
 		_insp_title.text = title
 	if _insp_body != null:
 		_insp_body.text = details
+	if _insp_up_btn != null:
+		_insp_up_btn.text = upgrade_label
+		_insp_up_btn.disabled = not can_upgrade
+	if _insp_lot_row != null:
+		_insp_lot_row.visible = true
+	if _insp_buy_btn != null:
+		_insp_buy_btn.visible = false
+	if _insp_market_box != null:
+		_insp_market_box.visible = false
+	if _insp_incident_box != null:
+		_insp_incident_box.visible = false
+	_insp_incident_id = -1
+	if _inspector_panel != null:
+		_inspector_panel.visible = true
+
+
+func show_market_controls(buy_unit: int, sell_unit: int, stock: int, cap: int, funds: int) -> void:
+	if _insp_market_box == null:
+		return
+	_insp_market_box.visible = true
+	_insp_market_lbl.text = "MERCADO • Compra R$ %d/t | Venda R$ %d/t" % [buy_unit, sell_unit]
+	var free_s: int = cap - stock
+	_insp_buy25_btn.disabled = free_s <= 0 or funds < buy_unit
+	_insp_buy100_btn.disabled = free_s <= 0 or funds < buy_unit * 25
+	_insp_sell25_btn.disabled = stock <= 0
+	_insp_sell100_btn.disabled = stock <= 0
+
+
+func hide_market_controls() -> void:
+	if _insp_market_box != null:
+		_insp_market_box.visible = false
+
+
+func show_incident_action(incident_id: int, label_text: String, btn_text: String, show_btn: bool, can_afford: bool) -> void:
+	if _insp_incident_box == null:
+		return
+	_insp_incident_id = incident_id
+	_insp_incident_box.visible = true
+	_insp_incident_lbl.text = label_text
+	_insp_dispatch_btn.visible = show_btn
+	_insp_dispatch_btn.text = btn_text
+	_insp_dispatch_btn.disabled = not can_afford
+
+
+func hide_incident_action() -> void:
+	_insp_incident_id = -1
+	if _insp_incident_box != null:
+		_insp_incident_box.visible = false
+
+
+func show_tile_inspector(title: String, details: String, buy_label: String, can_buy: bool) -> void:
+	_insp_lot_idx = -1
+	_insp_incident_id = -1
+	if _insp_title != null:
+		_insp_title.text = title
+	if _insp_body != null:
+		_insp_body.text = details
+	if _insp_lot_row != null:
+		_insp_lot_row.visible = false
+	if _insp_market_box != null:
+		_insp_market_box.visible = false
+	if _insp_incident_box != null:
+		_insp_incident_box.visible = false
+	if _insp_buy_btn != null:
+		_insp_buy_btn.visible = true
+		_insp_buy_btn.text = buy_label
+		_insp_buy_btn.disabled = not can_buy
 	if _inspector_panel != null:
 		_inspector_panel.visible = true
 
 
 func hide_inspector() -> void:
 	_insp_lot_idx = -1
+	_insp_incident_id = -1
 	if _inspector_panel != null:
 		_inspector_panel.visible = false
 

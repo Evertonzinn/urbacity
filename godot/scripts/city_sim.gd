@@ -1,31 +1,93 @@
 extends Node
-## Simulação urbana leve e determinística (R/C/I, energia, água, impostos, marcos e save).
+## Simulação urbana leve e determinística:
+## R/C/I, energia, água, materiais (fábricas + compra/venda no depósito),
+## serviços por raio (5G, ônibus, polícia, bombeiros, escola, prefeitura, parques),
+## ocorrências (assaltos e incêndios), impostos, marcos e save.
 
 signal stats_changed(snapshot: Dictionary)
 signal milestone_reached(title: String, reward: int)
+signal incident_started(incident: Dictionary)
+signal incident_resolved(incident: Dictionary, outcome: String, message: String)
+signal materials_changed(stock: int, capacity: int)
 
 enum Speed { PAUSE = 0, NORMAL = 1, FAST = 2, ULTRA = 3 }
 
-const MONTH_SECONDS := 6.0
+const MONTH_SECONDS := 4.0
 const ROAD_COST := 5000
+const STARTING_FUNDS := 350000
+const STARTING_MATERIALS := 140
+const BASE_MAT_STORAGE := 250
+const BASE_POWER_SUPPLY := 360
+const BASE_WATER_SUPPLY := 420
+
+const MAT_BASE_BUY_UNIT := 250
+const MAT_BASE_SELL_UNIT := 210
+
+const MAX_ACTIVE_INCIDENTS := 2
+const FIRST_INCIDENT_DELAY := 28.0
+
 const ZONE_COSTS := {
 	"residential": 10000,
 	"commercial": 14000,
 	"industrial": 18000,
+	"factory": 22000,
+	"materials_depot": 16000,
+	"power_plant": 28000,
+	"telecom_5g": 20000,
+	"bus_stop": 8000,
+	"police": 24000,
+	"fire_station": 24000,
+	"school": 22000,
+	"city_hall": 45000,
+	"park": 9000,
 }
-const BASE_POWER_SUPPLY := 420
-const BASE_WATER_SUPPLY := 420
+
+# Fabrica, Deposito e Ruas custam 0t para evitar soft-lock se o estoque zerar.
+const ZONE_MATERIAL_COSTS := {
+	"residential": 12,
+	"commercial": 18,
+	"industrial": 16,
+	"factory": 0,
+	"materials_depot": 0,
+	"power_plant": 22,
+	"telecom_5g": 16,
+	"bus_stop": 5,
+	"police": 18,
+	"fire_station": 18,
+	"school": 20,
+	"city_hall": 35,
+	"park": 6,
+}
+
+const SERVICE_RADII := {
+	"telecom_5g": {"base": 95.0, "per_tier": 32.0},
+	"bus_stop": {"base": 75.0, "per_tier": 22.0},
+	"police": {"base": 115.0, "per_tier": 35.0},
+	"fire_station": {"base": 120.0, "per_tier": 35.0},
+	"park": {"base": 72.0, "per_tier": 24.0},
+	"school": {"base": 125.0, "per_tier": 35.0},
+}
+
 const MILESTONES := [
-	{"pop": 250, "title": "Vila Estruturada", "reward": 40000},
-	{"pop": 500, "title": "Bairro em Expansão", "reward": 75000},
-	{"pop": 1000, "title": "Centro Urbano", "reward": 140000},
-	{"pop": 2000, "title": "Metrópole Regional", "reward": 250000},
+	{"pop": 200, "title": "Vila Estruturada", "reward": 50000},
+	{"pop": 450, "title": "Bairro em Expansão", "reward": 90000},
+	{"pop": 900, "title": "Centro Urbano", "reward": 160000},
+	{"pop": 1800, "title": "Metrópole Regional", "reward": 280000},
 ]
 
 var buildings
 var roads
 
-var funds := 280000
+var funds := STARTING_FUNDS
+var materials := STARTING_MATERIALS
+var materials_cap := BASE_MAT_STORAGE
+var materials_prod := 0
+var materials_net := 0
+var depot_count := 0
+var depot_max_tier := 0
+var city_hall_count := 0
+var city_hall_max_tier := 0
+
 var month := 1
 var year := 2026
 var tax_rate := 9
@@ -37,7 +99,13 @@ var power_supply := BASE_POWER_SUPPLY
 var power_demand := 0
 var water_supply := BASE_WATER_SUPPLY
 var water_demand := 0
-var happiness := 82
+var happiness := 84
+var education_pct := 0
+var safety_pct := 0
+var fire_cov_pct := 0
+var telecom_pct := 0
+var transit_pct := 0
+
 var demand_r := 0.65
 var demand_c := 0.50
 var demand_i := 0.45
@@ -45,10 +113,16 @@ var monthly_income := 0
 var monthly_upkeep := 0
 
 var _month_timer := 0.0
+var _incident_cooldown := FIRST_INCIDENT_DELAY
+var _incident_penalty := 0.0
+var _next_incident_id := 1
+var _active_incidents: Array[Dictionary] = []
 var _reached_milestones: Array[int] = []
+var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_rng.seed = 20261230
 	recalculate()
 
 
@@ -59,11 +133,15 @@ func _process(delta: float) -> void:
 	if speed == Speed.FAST:
 		mult = 2.0
 	elif speed == Speed.ULTRA:
-		mult = 4.0
-	_month_timer += delta * mult
+		mult = 3.0
+	var sim_delta: float = delta * mult
+
+	_month_timer += sim_delta
 	if _month_timer >= MONTH_SECONDS:
 		_month_timer -= MONTH_SECONDS
 		_advance_month()
+
+	_update_incidents(sim_delta)
 
 
 func set_speed(new_speed: int) -> void:
@@ -84,6 +162,97 @@ func get_zone_cost(zone: String) -> int:
 	return int(ZONE_COSTS.get(zone, 10000))
 
 
+func get_material_cost(zone: String) -> int:
+	return int(ZONE_MATERIAL_COSTS.get(zone, 0))
+
+
+func get_upgrade_cost(zone: String, current_tier: int) -> int:
+	var t: int = maxi(1, current_tier)
+	if zone in ["residential", "commercial", "industrial"]:
+		return 8000 * t
+	var raw: float = float(get_zone_cost(zone)) * 0.55 * float(t)
+	return maxi(6000, int(roundf(raw / 1000.0)) * 1000)
+
+
+func get_upgrade_material_cost(zone: String, current_tier: int) -> int:
+	var t: int = maxi(1, current_tier)
+	if zone in ["factory", "materials_depot"]:
+		return 0
+	if zone == "bus_stop":
+		return 4 * t
+	if zone == "park":
+		return 5 * t
+	if zone == "city_hall":
+		return 20 * t
+	return 10 * t
+
+
+func get_build_duration(zone: String, tier: int = 1, is_upgrade: bool = false) -> float:
+	var base := 10.0
+	match zone:
+		"bus_stop": base = 6.0
+		"park": base = 7.5
+		"residential": base = 9.5
+		"commercial": base = 13.0
+		"materials_depot": base = 11.0
+		"factory": base = 15.0
+		"industrial": base = 14.0
+		"telecom_5g": base = 12.0
+		"police", "fire_station": base = 14.0
+		"school": base = 14.5
+		"power_plant": base = 17.0
+		"city_hall": base = 20.0
+	if is_upgrade:
+		return maxf(5.5, base * 0.72 + float(tier - 1) * 2.0)
+	return base + float(maxi(0, tier - 1)) * 2.0
+
+
+func get_tier_label(zone: String, tier: int) -> String:
+	var t: int = clampi(tier, 1, 3)
+	match zone:
+		"school":
+			if t == 1: return "Ensino Fundamental"
+			if t == 2: return "Ensino Médio"
+			return "Campus Universitário"
+		"city_hall":
+			if t == 1: return "Prefeitura"
+			if t == 2: return "Centro Administrativo"
+			return "Palácio do Governo"
+		"power_plant":
+			if t == 1: return "Central Básica"
+			if t == 2: return "Central Dupla"
+			return "Complexo Energético"
+		"police":
+			if t == 1: return "Posto Policial"
+			if t == 2: return "Delegacia Distrital"
+			return "Batalhão Urbano"
+		"fire_station":
+			if t == 1: return "Posto de Bombeiros"
+			if t == 2: return "Quartel Regional"
+			return "Comando Geral"
+		"factory":
+			if t == 1: return "Oficina / Fábrica"
+			if t == 2: return "Indústria Média"
+			return "Polo de Materiais"
+		"materials_depot":
+			if t == 1: return "Depósito Local"
+			if t == 2: return "Centro Logístico"
+			return "Hub de Materiais"
+		"park":
+			if t == 1: return "Praça de Bairro"
+			if t == 2: return "Parque Urbano"
+			return "Parque Monumental"
+		_:
+			return "Nível %d" % t
+
+
+func get_service_radius(zone: String, tier: int = 1) -> float:
+	if not SERVICE_RADII.has(zone):
+		return 0.0
+	var cfg: Dictionary = SERVICE_RADII[zone]
+	return float(cfg["base"]) + float(clampi(tier, 1, 3) - 1) * float(cfg["per_tier"])
+
+
 func can_afford(amount: int) -> bool:
 	return funds >= amount
 
@@ -101,10 +270,131 @@ func refund(amount: int) -> void:
 	recalculate()
 
 
+func can_afford_materials(qty: int) -> bool:
+	return materials >= maxi(0, qty)
+
+
+func spend_materials(qty: int) -> bool:
+	var q: int = maxi(0, qty)
+	if materials < q:
+		return false
+	materials -= q
+	materials_changed.emit(materials, materials_cap)
+	recalculate()
+	return true
+
+
+func add_materials(qty: int) -> int:
+	var q: int = maxi(0, qty)
+	var before: int = materials
+	materials = mini(materials + q, materials_cap)
+	var added: int = materials - before
+	if added > 0:
+		materials_changed.emit(materials, materials_cap)
+	return added
+
+
+func has_depot() -> bool:
+	return depot_count > 0
+
+
+func get_city_hall_count() -> int:
+	return city_hall_count
+
+
+func get_mat_trade_prices() -> Dictionary:
+	var buy_discount: int = mini(depot_max_tier, 3) * 10 + (10 if city_hall_count > 0 else 0)
+	var sell_bonus: int = mini(depot_max_tier, 3) * 18 + (15 if city_hall_count > 0 else 0)
+	return {
+		"buy_unit": maxi(150, MAT_BASE_BUY_UNIT - buy_discount),
+		"sell_unit": MAT_BASE_SELL_UNIT + sell_bonus,
+	}
+
+
+func buy_materials(requested_qty: int) -> Dictionary:
+	if depot_count <= 0:
+		return {"ok": false, "qty": 0, "cost": 0, "reason": "Construa um Depósito de Materiais primeiro."}
+	var free_space: int = materials_cap - materials
+	if free_space <= 0:
+		return {"ok": false, "qty": 0, "cost": 0, "reason": "Estoque cheio — evolua ou construa outro Depósito."}
+	var qty: int = mini(maxi(1, requested_qty), free_space)
+	var prices: Dictionary = get_mat_trade_prices()
+	var cost: int = qty * int(prices["buy_unit"])
+	if funds < cost:
+		return {"ok": false, "qty": 0, "cost": cost, "reason": "Caixa insuficiente (precisa de R$ %.1f mil)." % (float(cost) / 1000.0)}
+	funds -= cost
+	materials += qty
+	materials_changed.emit(materials, materials_cap)
+	recalculate()
+	return {"ok": true, "qty": qty, "cost": cost, "reason": ""}
+
+
+func sell_materials(requested_qty: int) -> Dictionary:
+	if depot_count <= 0:
+		return {"ok": false, "qty": 0, "gain": 0, "reason": "Construa um Depósito de Materiais primeiro."}
+	if materials <= 0:
+		return {"ok": false, "qty": 0, "gain": 0, "reason": "Sem materiais em estoque para vender."}
+	var qty: int = mini(maxi(1, requested_qty), materials)
+	var prices: Dictionary = get_mat_trade_prices()
+	var gain: int = qty * int(prices["sell_unit"])
+	materials -= qty
+	funds += gain
+	materials_changed.emit(materials, materials_cap)
+	recalculate()
+	return {"ok": true, "qty": qty, "gain": gain, "reason": ""}
+
+
+func _collect_sources(lots: Array[Dictionary]) -> Dictionary:
+	var sources: Dictionary = {
+		"telecom_5g": [],
+		"bus_stop": [],
+		"police": [],
+		"fire_station": [],
+		"park": [],
+		"school": [],
+	}
+	for lot in lots:
+		var z: String = String(lot.get("zone", "residential"))
+		if sources.has(z):
+			var c: Vector2 = lot["center"]
+			var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
+			var arr: Array = sources[z]
+			arr.append({"pos": c, "radius": get_service_radius(z, tier), "tier": tier})
+	return sources
+
+
+func _is_covered_by_list(point: Vector2, src_list: Array) -> bool:
+	for s in src_list:
+		var sp: Vector2 = s["pos"]
+		var r: float = float(s["radius"])
+		if point.distance_squared_to(sp) <= r * r:
+			return true
+	return false
+
+
+func get_coverage_at(pos: Vector2) -> Dictionary:
+	var out := {
+		"telecom_5g": false,
+		"bus_stop": false,
+		"police": false,
+		"fire_station": false,
+		"park": false,
+		"school": false,
+	}
+	if buildings == null:
+		return out
+	var sources: Dictionary = _collect_sources(buildings.get_lots())
+	for k in out.keys():
+		out[k] = _is_covered_by_list(pos, sources[k])
+	return out
+
+
 func recalculate() -> void:
 	if buildings == null:
 		return
 	var lots: Array[Dictionary] = buildings.get_lots()
+	var sources: Dictionary = _collect_sources(lots)
+
 	var res_cap := 0
 	var com_jobs := 0
 	var ind_jobs := 0
@@ -112,61 +402,185 @@ func recalculate() -> void:
 	var w_sup := BASE_WATER_SUPPLY
 	var p_dem := 0
 	var w_dem := 0
+	var mat_cap := BASE_MAT_STORAGE
+	var mat_prod := 0
+	var dep_cnt := 0
+	var dep_max := 0
+	var ch_cnt := 0
+	var ch_max := 0
+	var service_upkeep := 0
+	var global_park_bonus := 0.0
+	var school_bonus := 0.0
+
+	var r_count := 0
+	var rc_count := 0
+	var cov_5g := 0
+	var cov_bus := 0
+	var cov_police := 0
+	var cov_fire := 0
+	var cov_park := 0
+	var cov_school := 0
+	var com_5g_bonus_jobs := 0.0
+	var rc_bus_bonus := 0.0
+	var rc_park_bonus := 0.0
 
 	for lot in lots:
-		var lvl: int = int(lot.get("level", 1))
+		# Usa "tier" (1..3). "level" guarda a cota de altitude do terreno!
+		var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
 		var z: String = String(lot.get("zone", "residential"))
+		var c: Vector2 = lot["center"]
+
 		match z:
 			"residential":
-				res_cap += 24 * lvl
-				p_dem += 14 * lvl
-				w_dem += 16 * lvl
+				res_cap += 26 * tier
+				p_dem += 14 * tier
+				w_dem += 16 * tier
+				r_count += 1
+				rc_count += 1
+				if _is_covered_by_list(c, sources["police"]): cov_police += 1
+				if _is_covered_by_list(c, sources["fire_station"]): cov_fire += 1
+				if _is_covered_by_list(c, sources["school"]): cov_school += 1
+				if _is_covered_by_list(c, sources["bus_stop"]):
+					cov_bus += 1
+					rc_bus_bonus += float(tier)
+				if _is_covered_by_list(c, sources["park"]):
+					cov_park += 1
+					rc_park_bonus += float(tier)
+				if _is_covered_by_list(c, sources["telecom_5g"]):
+					cov_5g += 1
 			"commercial":
-				com_jobs += 18 * lvl
-				p_dem += 22 * lvl
-				w_dem += 14 * lvl
+				com_jobs += 20 * tier
+				p_dem += 22 * tier
+				w_dem += 14 * tier
+				rc_count += 1
+				if _is_covered_by_list(c, sources["police"]): cov_police += 1
+				if _is_covered_by_list(c, sources["fire_station"]): cov_fire += 1
+				if _is_covered_by_list(c, sources["telecom_5g"]):
+					cov_5g += 1
+					com_5g_bonus_jobs += float(20 * tier)
+				if _is_covered_by_list(c, sources["bus_stop"]):
+					cov_bus += 1
+					rc_bus_bonus += float(tier)
+				if _is_covered_by_list(c, sources["park"]):
+					cov_park += 1
+					rc_park_bonus += float(tier)
 			"industrial":
-				ind_jobs += 20 * lvl
-				p_sup += 180 * lvl
-				w_sup += 180 * lvl
-				p_dem += 10 * lvl
-				w_dem += 10 * lvl
+				ind_jobs += 22 * tier
+				p_sup += 120 * tier
+				w_sup += 180 * tier
+				p_dem += 10 * tier
+				w_dem += 10 * tier
+				mat_prod += 6 * tier
+			"factory":
+				ind_jobs += 26 * tier
+				mat_prod += 22 * tier
+				p_dem += 28 * tier
+				w_dem += 20 * tier
+				service_upkeep += 320 * tier
+			"materials_depot":
+				ind_jobs += 10 * tier
+				mat_cap += 200 * tier
+				dep_cnt += 1
+				dep_max = maxi(dep_max, tier)
+				p_dem += 10 * tier
+				w_dem += 8 * tier
+				service_upkeep += 220 * tier
+			"power_plant":
+				ind_jobs += 16 * tier
+				p_sup += 380 * tier
+				w_dem += 24 * tier
+				service_upkeep += 520 * tier
+			"telecom_5g":
+				p_dem += 18 * tier
+				service_upkeep += 260 * tier
+			"bus_stop":
+				p_dem += 4 * tier
+				service_upkeep += 120 * tier
+			"police":
+				ind_jobs += 12 * tier
+				p_dem += 16 * tier
+				w_dem += 10 * tier
+				service_upkeep += 480 * tier
+			"fire_station":
+				ind_jobs += 12 * tier
+				p_dem += 14 * tier
+				w_dem += 22 * tier
+				service_upkeep += 460 * tier
+			"school":
+				ind_jobs += 14 * tier
+				p_dem += 18 * tier
+				w_dem += 18 * tier
+				school_bonus += float(tier) * 4.5
+				service_upkeep += 420 * tier
+			"city_hall":
+				com_jobs += 18 * tier
+				p_dem += 22 * tier
+				w_dem += 16 * tier
+				mat_cap += 100 * tier
+				ch_cnt += 1
+				ch_max = maxi(ch_max, tier)
+				service_upkeep += 550 * tier
+			"park":
+				w_dem += 8 * tier
+				global_park_bonus += 3.5 * float(tier)
+				service_upkeep += 140 * tier
+
+	materials_cap = mat_cap
+	materials = mini(materials, materials_cap)
+	materials_prod = mat_prod
+	materials_net = mat_prod
+	depot_count = dep_cnt
+	depot_max_tier = dep_max
+	city_hall_count = ch_cnt
+	city_hall_max_tier = ch_max
+
+	safety_pct = int(roundf(float(cov_police) / float(rc_count) * 100.0)) if rc_count > 0 else 0
+	fire_cov_pct = int(roundf(float(cov_fire) / float(rc_count) * 100.0)) if rc_count > 0 else 0
+	telecom_pct = int(roundf(float(cov_5g) / float(rc_count) * 100.0)) if rc_count > 0 else 0
+	transit_pct = int(roundf(float(cov_bus) / float(rc_count) * 100.0)) if rc_count > 0 else 0
+	education_pct = clampi(int(roundf((float(cov_school) / maxf(float(r_count), 1.0)) * 70.0 + school_bonus)), 0, 100) if r_count > 0 else 0
 
 	var power_ok: float = 1.0 if p_sup >= p_dem else clampf(float(p_sup) / maxf(float(p_dem), 1.0), 0.25, 1.0)
 	var water_ok: float = 1.0 if w_sup >= w_dem else clampf(float(w_sup) / maxf(float(w_dem), 1.0), 0.25, 1.0)
-	var tax_penalty: float = clampf(float(tax_rate - 9) * 3.5, -10.0, 28.0)
+	var tax_penalty: float = clampf(float(tax_rate - 9) * 3.5, -10.0, 26.0)
+	var service_lift: float = minf(global_park_bonus, 14.0) + float(ch_max * 4) + float(education_pct) * 0.08 + float(safety_pct) * 0.05 + float(fire_cov_pct) * 0.04 + float(transit_pct) * 0.04 + float(telecom_pct) * 0.04
 
-	happiness = clampi(int(roundf((power_ok * 45.0 + water_ok * 45.0 + 10.0) - tax_penalty)), 12, 100)
-	population = int(roundf(float(res_cap) * clampf(float(happiness) / 78.0, 0.45, 1.15)))
+	happiness = clampi(int(roundf((power_ok * 40.0 + water_ok * 40.0 + 6.0) + service_lift - tax_penalty - _incident_penalty)), 12, 100)
+	population = int(roundf(float(res_cap) * clampf(float(happiness) / 76.0, 0.50, 1.25)))
 	jobs = com_jobs + ind_jobs
 	power_supply = p_sup
 	power_demand = p_dem
 	water_supply = w_sup
 	water_demand = w_dem
 
-	# Demanda R/C/I equilibrada pela razão habitantes × empregos e impostos
 	var tax_factor: float = clampf(1.0 - float(tax_rate - 9) * 0.06, 0.45, 1.35)
-	demand_r = clampf(((float(jobs) * 1.15 - float(population) * 0.65) / maxf(float(population + 120), 120.0) + 0.55) * tax_factor, 0.08, 1.0)
-	demand_c = clampf(((float(population) * 0.55 - float(com_jobs)) / maxf(float(population + 100), 100.0) + 0.45) * tax_factor, 0.08, 1.0)
-	var util_pressure: float = 0.55 if (p_sup < p_dem + 120 or w_sup < w_dem + 120) else 0.12
-	demand_i = clampf((0.35 + util_pressure) * tax_factor, 0.10, 1.0)
+	demand_r = clampf(((float(jobs) * 1.15 - float(population) * 0.65) / maxf(float(population + 120), 120.0) + 0.56) * tax_factor, 0.08, 1.0)
+	demand_c = clampf(((float(population) * 0.55 - float(com_jobs)) / maxf(float(population + 100), 100.0) + 0.48) * tax_factor, 0.08, 1.0)
+	var util_pressure: float = 0.55 if (p_sup < p_dem + 140 or w_sup < w_dem + 140 or materials < 40) else 0.16
+	demand_i = clampf((0.36 + util_pressure) * tax_factor, 0.10, 1.0)
 
+	# Economia bem mais agil: base maior + multiplicadores de 5G, Onibus, Parque, Escola e Prefeitura.
 	var road_cnt: int = int(roads.road_count) if roads != null else 0
 	var tax_mult: float = float(tax_rate) / 9.0
-	monthly_income = int(roundf((float(population) * 42.0 + float(com_jobs) * 65.0 + float(ind_jobs) * 52.0) * tax_mult))
-	monthly_upkeep = road_cnt * 420 + lots.size() * 260
+	var base_income: float = float(population) * 110.0 + float(com_jobs) * 165.0 + float(ind_jobs) * 115.0
+	var bonus_income: float = com_5g_bonus_jobs * 52.0 + rc_bus_bonus * 950.0 + rc_park_bonus * 1050.0
+	var global_mult: float = 1.0 + float(ch_max) * 0.15 + float(education_pct) * 0.0022
+	monthly_income = int(roundf((base_income + bonus_income) * global_mult * tax_mult))
+	monthly_upkeep = road_cnt * 280 + lots.size() * 200 + service_upkeep
 	emit_snapshot()
 
 
 func _advance_month() -> void:
+	_incident_penalty = maxf(0.0, _incident_penalty - 2.0)
 	recalculate()
 	funds += (monthly_income - monthly_upkeep)
+	if materials_prod > 0:
+		add_materials(materials_prod)
 	month += 1
 	if month > 12:
 		month = 1
 		year += 1
 
-	# Marcos de crescimento
 	for i in range(MILESTONES.size()):
 		if _reached_milestones.has(i):
 			continue
@@ -179,9 +593,168 @@ func _advance_month() -> void:
 	emit_snapshot()
 
 
+func _update_incidents(sim_delta: float) -> void:
+	if buildings == null:
+		return
+	var lots: Array[Dictionary] = buildings.get_lots()
+	var valid_names: Dictionary = {}
+	for lot in lots:
+		valid_names[String(lot["node_name"])] = true
+
+	var i: int = _active_incidents.size() - 1
+	while i >= 0:
+		var inc: Dictionary = _active_incidents[i]
+		if not valid_names.has(String(inc["node_name"])):
+			_active_incidents.remove_at(i)
+			i -= 1
+			continue
+
+		if bool(inc["covered"]):
+			inc["auto_timer"] = float(inc["auto_timer"]) - sim_delta
+			if float(inc["auto_timer"]) <= 0.0:
+				var resolved_auto: Dictionary = inc.duplicate(true)
+				_active_incidents.remove_at(i)
+				var auto_msg := "Polícia conteve o assalto!" if String(inc["type"]) == "robbery" else "Bombeiros apagaram o incêndio!"
+				incident_resolved.emit(resolved_auto, "auto", auto_msg)
+				emit_snapshot()
+		else:
+			inc["timer"] = float(inc["timer"]) - sim_delta
+			if float(inc["timer"]) <= 0.0:
+				var resolved_fail: Dictionary = inc.duplicate(true)
+				_active_incidents.remove_at(i)
+				var pen: int = int(inc["penalty_cash"])
+				funds = maxi(0, funds - pen)
+				_incident_penalty = minf(22.0, _incident_penalty + (6.0 if String(inc["type"]) == "robbery" else 8.0))
+				var fail_msg := "Assalto consumado (-R$ %d mil)" % int(pen / 1000) if String(inc["type"]) == "robbery" else "Incêndio causou danos (-R$ %d mil)" % int(pen / 1000)
+				incident_resolved.emit(resolved_fail, "failed", fail_msg)
+				recalculate()
+		i -= 1
+
+	if _active_incidents.size() < MAX_ACTIVE_INCIDENTS:
+		_incident_cooldown -= sim_delta
+		if _incident_cooldown <= 0.0:
+			_spawn_random_incident(lots)
+			_incident_cooldown = _rng.randf_range(32.0, 52.0)
+
+
+func _spawn_random_incident(lots: Array[Dictionary]) -> void:
+	var candidates: Array[Dictionary] = []
+	for idx in range(lots.size()):
+		var lot: Dictionary = lots[idx]
+		var z: String = String(lot.get("zone", "residential"))
+		if z in ["residential", "commercial", "industrial", "factory"]:
+			if get_incident_for_lot(String(lot["node_name"])).is_empty():
+				candidates.append({"idx": idx, "lot": lot})
+	if candidates.is_empty():
+		return
+
+	var pick: Dictionary = candidates[_rng.randi_range(0, candidates.size() - 1)]
+	var target_lot: Dictionary = pick["lot"]
+	var node_name: String = String(target_lot["node_name"])
+	var c: Vector2 = target_lot["center"]
+	var z_name: String = String(target_lot.get("zone", "residential"))
+	var cov: Dictionary = get_coverage_at(c)
+
+	var inc_type := "robbery" if (z_name == "commercial" or (z_name == "residential" and _rng.randf() < 0.55)) else "fire"
+	var covered: bool = bool(cov["police"]) if inc_type == "robbery" else bool(cov["fire_station"])
+
+	var inc := _build_incident_dict(inc_type, int(pick["idx"]), node_name, c, covered)
+	_active_incidents.append(inc)
+	incident_started.emit(inc.duplicate(true))
+	emit_snapshot()
+
+
+func _build_incident_dict(inc_type: String, lot_idx: int, node_name: String, center: Vector2, covered: bool) -> Dictionary:
+	var id := _next_incident_id
+	_next_incident_id += 1
+	var is_fire := inc_type == "fire"
+	return {
+		"id": id,
+		"type": inc_type,
+		"title": "Incêndio!" if is_fire else "Assalto!",
+		"lot_idx": lot_idx,
+		"node_name": node_name,
+		"center": center,
+		"covered": covered,
+		"timer": 30.0 if is_fire else 24.0,
+		"max_timer": 30.0 if is_fire else 24.0,
+		"auto_timer": 6.0 if is_fire else 5.0,
+		"resolve_cost": 3000 if is_fire else 2000,
+		"penalty_cash": 14000 if is_fire else 9000,
+	}
+
+
+func trigger_test_incident(inc_type: String = "") -> Dictionary:
+	if buildings == null:
+		return {}
+	var lots: Array[Dictionary] = buildings.get_lots()
+	if lots.is_empty():
+		return {}
+	var picked_idx := -1
+	for i in range(lots.size()):
+		var z: String = String(lots[i].get("zone", "residential"))
+		if z in ["residential", "commercial", "industrial", "factory"] and get_incident_for_lot(String(lots[i]["node_name"])).is_empty():
+			picked_idx = i
+			break
+	if picked_idx < 0:
+		return {}
+	var lot: Dictionary = lots[picked_idx]
+	var c: Vector2 = lot["center"]
+	var t: String = inc_type if inc_type in ["fire", "robbery"] else "fire"
+	var cov: Dictionary = get_coverage_at(c)
+	var covered: bool = bool(cov["fire_station"]) if t == "fire" else bool(cov["police"])
+	var inc := _build_incident_dict(t, picked_idx, String(lot["node_name"]), c, covered)
+	_active_incidents.append(inc)
+	incident_started.emit(inc.duplicate(true))
+	emit_snapshot()
+	return inc.duplicate(true)
+
+
+func get_active_incidents() -> Array[Dictionary]:
+	return _active_incidents.duplicate(true)
+
+
+func get_incident_for_lot(node_name: String) -> Dictionary:
+	for inc in _active_incidents:
+		if String(inc["node_name"]) == node_name:
+			return inc.duplicate(true)
+	return {}
+
+
+func resolve_incident(incident_id: int, pay_dispatch: bool = true) -> Dictionary:
+	for i in range(_active_incidents.size()):
+		var inc: Dictionary = _active_incidents[i]
+		if int(inc["id"]) == incident_id:
+			var cost: int = int(inc["resolve_cost"]) if (pay_dispatch and not bool(inc["covered"])) else 0
+			if cost > 0 and funds < cost:
+				return {"ok": false, "reason": "Caixa insuficiente (precisa de R$ %d mil)." % int(cost / 1000)}
+			if cost > 0:
+				funds -= cost
+			var resolved: Dictionary = inc.duplicate(true)
+			_active_incidents.remove_at(i)
+			var msg := "Incêndio controlado!" if String(inc["type"]) == "fire" else "Assalto encerrado!"
+			incident_resolved.emit(resolved, "dispatched", msg)
+			recalculate()
+			return {"ok": true, "cost": cost, "message": msg}
+	return {"ok": false, "reason": "Ocorrência já encerrada."}
+
+
+func cancel_incident_for_lot(node_name: String) -> void:
+	for i in range(_active_incidents.size() - 1, -1, -1):
+		if String(_active_incidents[i]["node_name"]) == node_name:
+			_active_incidents.remove_at(i)
+
+
+func clear_incidents() -> void:
+	_active_incidents.clear()
+	_incident_penalty = 0.0
+	_incident_cooldown = FIRST_INCIDENT_DELAY
+
+
 func get_save_state() -> Dictionary:
 	return {
 		"funds": funds,
+		"materials": materials,
 		"month": month,
 		"year": year,
 		"tax_rate": tax_rate,
@@ -190,7 +763,8 @@ func get_save_state() -> Dictionary:
 
 
 func apply_save_state(data: Dictionary) -> void:
-	funds = int(data.get("funds", 280000))
+	funds = int(data.get("funds", STARTING_FUNDS))
+	materials = maxi(0, int(data.get("materials", STARTING_MATERIALS)))
 	month = clampi(int(data.get("month", 1)), 1, 12)
 	year = int(data.get("year", 2026))
 	tax_rate = clampi(int(data.get("tax_rate", 9)), 5, 16)
@@ -199,12 +773,23 @@ func apply_save_state(data: Dictionary) -> void:
 	if saved_ms is Array:
 		for item in saved_ms:
 			_reached_milestones.append(int(item))
+	clear_incidents()
 	recalculate()
+	materials_changed.emit(materials, materials_cap)
 
 
 func get_snapshot() -> Dictionary:
+	var prices: Dictionary = get_mat_trade_prices()
 	return {
 		"funds": funds,
+		"materials": materials,
+		"materials_cap": materials_cap,
+		"materials_prod": materials_prod,
+		"materials_net": materials_net,
+		"mat_buy_unit": int(prices["buy_unit"]),
+		"mat_sell_unit": int(prices["sell_unit"]),
+		"depot_count": depot_count,
+		"city_hall_count": city_hall_count,
 		"net": monthly_income - monthly_upkeep,
 		"income": monthly_income,
 		"upkeep": monthly_upkeep,
@@ -219,6 +804,12 @@ func get_snapshot() -> Dictionary:
 		"water_supply": water_supply,
 		"water_demand": water_demand,
 		"happiness": happiness,
+		"education_pct": education_pct,
+		"safety_pct": safety_pct,
+		"fire_cov_pct": fire_cov_pct,
+		"telecom_pct": telecom_pct,
+		"transit_pct": transit_pct,
+		"incident_count": _active_incidents.size(),
 		"demand_r": demand_r,
 		"demand_c": demand_c,
 		"demand_i": demand_i,

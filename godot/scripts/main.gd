@@ -1,6 +1,9 @@
 extends Node3D
-## URBARYS: núcleo completo — atmosfera dinâmica, água GLSL, tráfego,
-## Raio-X subsolo [U], simulação R/C/I, ghost preview 3D, snap de ruas, save [F5]/load [F9].
+## URBARYS: nucleo completo — mapa 7x7 (1.68 x 1.68 km) com areas compraveis [7],
+## atmosfera dinamica, lagos GLSL, trafego, Raio-X subsolo [U], simulacao R/C/I,
+## materiais (fabricas + compra/venda no deposito), servicos por raio, ocorrencias
+## (incendios/assaltos), obras/reformas no MultiMesh com guindaste/timer,
+## audio procedural [M], textos flutuantes, toast de marcos e save [F5]/load [F9].
 
 const TERRAIN_SCRIPT = preload("res://scripts/terrain.gd")
 const CAMERA_SCRIPT = preload("res://scripts/camera_controller.gd")
@@ -13,16 +16,45 @@ const NEIGHBORHOOD_DETAILS_SCRIPT = preload("res://scripts/neighborhood_details.
 const TRAFFIC_SCRIPT = preload("res://scripts/traffic.gd")
 const UNDERGROUND_SCRIPT = preload("res://scripts/underground.gd")
 const CITY_SIM_SCRIPT = preload("res://scripts/city_sim.gd")
+const AUDIO_SCRIPT = preload("res://scripts/audio_manager.gd")
+const FLOATING_TEXT_SCRIPT = preload("res://scripts/floating_text.gd")
+const CONSTRUCTION_SCRIPT = preload("res://scripts/construction_site.gd")
 
 const SAVE_PATH := "user://urbarys_save.json"
 const LAKE_POS := Vector3(-76.0, -1.2, 57.0)
 const LAKE_SIZE := Vector2(54.0, 40.0)
+const TOAST_HOLD_SECONDS := 4.4
+
+const BUILD_TOOLS := [
+	"residential",
+	"commercial",
+	"industrial",
+	"factory",
+	"materials_depot",
+	"power_plant",
+	"telecom_5g",
+	"bus_stop",
+	"police",
+	"fire_station",
+	"school",
+	"city_hall",
+	"park",
+]
+
+const SERVICE_RING_COLORS := {
+	"telecom_5g": Color("#38e8ff"),
+	"bus_stop": Color("#3aa8e8"),
+	"police": Color("#4e8cff"),
+	"fire_station": Color("#ff5b4a"),
+	"school": Color("#64d68c"),
+	"park": Color("#56cf6e"),
+}
 
 const TIME_PRESETS := [
-	{"name": "Manhã", "sun_rot": Vector3(-34.0, -125.0, 0.0), "sun_color": Color("#fff1d6"), "sun_energy": 1.45, "sky_top": Color("#4a8ec2"), "sky_horizon": Color("#dae7ef"), "ground_horizon": Color("#c6cec4"), "ambient_energy": 0.72, "fog_color": Color("#cfe0ea"), "fog_density": 0.0024, "night": 0.0},
-	{"name": "Tarde", "sun_rot": Vector3(-48.0, -44.0, 0.0), "sun_color": Color("#ffe2b0"), "sun_energy": 1.60, "sky_top": Color("#3b7eb6"), "sky_horizon": Color("#d9e0d9"), "ground_horizon": Color("#bfc2b2"), "ambient_energy": 0.70, "fog_color": Color("#cbd6d8"), "fog_density": 0.0026, "night": 0.0},
-	{"name": "Pôr do Sol", "sun_rot": Vector3(-13.0, -82.0, 0.0), "sun_color": Color("#ff9d57"), "sun_energy": 1.55, "sky_top": Color("#2d4770"), "sky_horizon": Color("#e59d70"), "ground_horizon": Color("#7c635b"), "ambient_energy": 0.56, "fog_color": Color("#c28e76"), "fog_density": 0.0033, "night": 0.55},
-	{"name": "Noite", "sun_rot": Vector3(-42.0, 140.0, 0.0), "sun_color": Color("#8da9d8"), "sun_energy": 0.48, "sky_top": Color("#0c1428"), "sky_horizon": Color("#1f2e49"), "ground_horizon": Color("#141a24"), "ambient_energy": 0.34, "fog_color": Color("#182438"), "fog_density": 0.0038, "night": 1.0},
+	{"name": "Manhã", "sun_rot": Vector3(-34.0, -125.0, 0.0), "sun_color": Color("#fff1d6"), "sun_energy": 1.45, "sky_top": Color("#4a8ec2"), "sky_horizon": Color("#dae7ef"), "ground_horizon": Color("#c6cec4"), "ambient_energy": 0.72, "fog_color": Color("#cfe0ea"), "fog_density": 0.00014, "night": 0.0},
+	{"name": "Tarde", "sun_rot": Vector3(-48.0, -44.0, 0.0), "sun_color": Color("#ffe2b0"), "sun_energy": 1.60, "sky_top": Color("#3b7eb6"), "sky_horizon": Color("#d9e0d9"), "ground_horizon": Color("#bfc2b2"), "ambient_energy": 0.70, "fog_color": Color("#cbd6d8"), "fog_density": 0.00015, "night": 0.0},
+	{"name": "Pôr do Sol", "sun_rot": Vector3(-13.0, -82.0, 0.0), "sun_color": Color("#ff9d57"), "sun_energy": 1.55, "sky_top": Color("#2d4770"), "sky_horizon": Color("#e59d70"), "ground_horizon": Color("#7c635b"), "ambient_energy": 0.56, "fog_color": Color("#c28e76"), "fog_density": 0.00022, "night": 0.55},
+	{"name": "Noite", "sun_rot": Vector3(-42.0, 140.0, 0.0), "sun_color": Color("#8da9d8"), "sun_energy": 0.48, "sky_top": Color("#0c1428"), "sky_horizon": Color("#1f2e49"), "ground_horizon": Color("#141a24"), "ambient_energy": 0.34, "fog_color": Color("#182438"), "fog_density": 0.00028, "night": 1.0},
 ]
 
 var terrain
@@ -36,11 +68,39 @@ var traffic
 var underground
 var sim
 var hud
+var audio
+var fx_text
 
 var current_tool := "inspect"
 var _pending_start := Vector3.ZERO
 var _road_pending := false
 var _xray_active := false
+var _selected_tile := Vector2i(999, 999)
+var _inspected_lot_idx := -1
+var _inspected_node_name := ""
+var _sim_speed := 1.0
+var _sim_paused := false
+var _audio_ready := false
+var _audio_muted := false
+
+var _active_sites: Array[Dictionary] = []
+
+var _incident_root: Node3D
+var _incident_markers: Dictionary = {}
+var _incident_ui_timer := 0.0
+var _incident_anim_time := 0.0
+var _fire_outer_mat: StandardMaterial3D
+var _fire_inner_mat: StandardMaterial3D
+var _robbery_red_mat: StandardMaterial3D
+var _robbery_blue_mat: StandardMaterial3D
+var _fire_ring_mat: StandardMaterial3D
+var _robbery_ring_mat: StandardMaterial3D
+var _radius_ring_tex: ImageTexture
+
+var _toast_panel: PanelContainer
+var _toast_title: Label
+var _toast_sub: Label
+var _toast_age := 99.0
 
 var _env: Environment
 var _sky_mat: ProceduralSkyMaterial
@@ -54,6 +114,8 @@ var _high_quality := false
 var _ghost_lot: MeshInstance3D
 var _ghost_arrow: MeshInstance3D
 var _ghost_road: MeshInstance3D
+var _ghost_radius: MeshInstance3D
+var _ghost_radius_mat: StandardMaterial3D
 var _ghost_ok_mat: StandardMaterial3D
 var _ghost_bad_mat: StandardMaterial3D
 
@@ -61,6 +123,14 @@ var _ghost_bad_mat: StandardMaterial3D
 func _ready() -> void:
 	Engine.max_fps = 60
 	_setup_sky_and_light()
+
+	audio = AUDIO_SCRIPT.new()
+	audio.name = "AudioManager"
+	add_child(audio)
+
+	fx_text = FLOATING_TEXT_SCRIPT.new()
+	fx_text.name = "FloatingTextFX"
+	add_child(fx_text)
 
 	terrain = TERRAIN_SCRIPT.new()
 	terrain.name = "WorldTerrain"
@@ -109,12 +179,16 @@ func _ready() -> void:
 	underground.buildings = houses
 	add_child(underground)
 
+	_radius_ring_tex = _create_radius_ring_tex()
 	_create_lake()
 	_create_street_lights()
 	_create_ghosts()
+	_init_incident_markers()
+	_create_toast_ui()
 
 	camera_rig = CAMERA_SCRIPT.new()
 	camera_rig.name = "CameraRig"
+	camera_rig.terrain = terrain
 	add_child(camera_rig)
 	camera_rig.ground_tapped.connect(_on_ground_tapped)
 
@@ -129,6 +203,9 @@ func _ready() -> void:
 	add_child(sim)
 	sim.stats_changed.connect(_on_sim_updated)
 	sim.milestone_reached.connect(_on_milestone_reached)
+	sim.incident_started.connect(_on_incident_started)
+	sim.incident_resolved.connect(_on_incident_resolved)
+	sim.materials_changed.connect(_on_materials_changed)
 
 	hud.tool_changed.connect(_on_tool_changed)
 	hud.zoom_requested.connect(camera_rig.zoom)
@@ -136,20 +213,153 @@ func _ready() -> void:
 	hud.time_requested.connect(_cycle_time)
 	hud.quality_requested.connect(_toggle_quality)
 	hud.xray_requested.connect(_toggle_xray)
-	hud.speed_requested.connect(sim.set_speed)
+	hud.mute_requested.connect(_toggle_mute)
+	hud.speed_requested.connect(_on_speed_requested)
 	hud.save_requested.connect(_save_city)
 	hud.load_requested.connect(_load_city)
 	hud.upgrade_requested.connect(_on_upgrade_requested)
 	hud.demolish_requested.connect(_on_demolish_requested)
+	hud.buy_tile_requested.connect(_on_buy_tile_requested)
+	hud.buy_materials_requested.connect(_on_buy_materials_requested)
+	hud.sell_materials_requested.connect(_on_sell_materials_requested)
+	hud.dispatch_incident_requested.connect(_on_dispatch_incident_requested)
 
-	_apply_time_preset(_time_index)
 	_apply_quality_preset(false)
 	sim.recalculate()
+	hud.update_incidents(sim.get_active_incidents())
 	_update_status()
+	_audio_ready = true
+
+
+func _process(delta: float) -> void:
+	_update_toast(delta)
+	_update_incident_markers(delta)
+	if _sim_paused or _sim_speed <= 0.0:
+		return
+	var sim_delta: float = delta * _sim_speed
+	_update_active_sites(sim_delta)
+
+	_incident_ui_timer += delta
+	if _incident_ui_timer >= 0.5:
+		_incident_ui_timer = 0.0
+		var active_inc: Array[Dictionary] = sim.get_active_incidents()
+		if not active_inc.is_empty():
+			hud.update_incidents(active_inc)
+			if not _inspected_node_name.is_empty() and not sim.get_incident_for_lot(_inspected_node_name).is_empty():
+				_refresh_lot_inspector()
+
+
+func _create_toast_ui() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "ToastLayer"
+	layer.layer = 20
+	add_child(layer)
+
+	var anchor := Control.new()
+	anchor.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(anchor)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	center.offset_top = 66.0
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	anchor.add_child(center)
+
+	_toast_panel = PanelContainer.new()
+	_toast_panel.visible = false
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.13, 0.17, 0.94)
+	style.border_color = Color(0.24, 0.88, 0.62, 0.95)
+	style.border_width_left = 2
+	style.border_width_right = 2
+	style.border_width_top = 2
+	style.border_width_bottom = 2
+	style.corner_radius_top_left = 10
+	style.corner_radius_top_right = 10
+	style.corner_radius_bottom_left = 10
+	style.corner_radius_bottom_right = 10
+	style.content_margin_left = 20.0
+	style.content_margin_right = 20.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	_toast_panel.add_theme_stylebox_override("panel", style)
+	center.add_child(_toast_panel)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 2)
+	_toast_panel.add_child(box)
+
+	_toast_title = Label.new()
+	_toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_title.add_theme_font_size_override("font_size", 14)
+	_toast_title.add_theme_color_override("font_color", Color("#56f0a5"))
+	box.add_child(_toast_title)
+
+	_toast_sub = Label.new()
+	_toast_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_sub.add_theme_font_size_override("font_size", 15)
+	_toast_sub.add_theme_color_override("font_color", Color("#f2f7f5"))
+	box.add_child(_toast_sub)
+
+
+func _show_toast(title: String, subtitle: String, accent: Color = Color("#56f0a5")) -> void:
+	if _toast_panel == null:
+		return
+	_toast_title.text = title
+	_toast_title.add_theme_color_override("font_color", accent)
+	_toast_sub.text = subtitle
+	var style: StyleBoxFlat = _toast_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = Color(accent.r, accent.g, accent.b, 0.95)
+	_toast_age = 0.0
+	_toast_panel.visible = true
+	_toast_panel.modulate.a = 0.0
+
+
+func _update_toast(delta: float) -> void:
+	if _toast_panel == null or not _toast_panel.visible:
+		return
+	_toast_age += delta
+	if _toast_age < 0.22:
+		_toast_panel.modulate.a = _toast_age / 0.22
+	elif _toast_age < TOAST_HOLD_SECONDS - 0.65:
+		_toast_panel.modulate.a = 1.0
+	elif _toast_age < TOAST_HOLD_SECONDS:
+		_toast_panel.modulate.a = clampf((TOAST_HOLD_SECONDS - _toast_age) / 0.65, 0.0, 1.0)
+	else:
+		_toast_panel.visible = false
+
+
+func _on_speed_requested(speed_val: int) -> void:
+	sim.set_speed(speed_val)
+	if _audio_ready:
+		audio.play("click", 0.04, -5.0)
+
+
+func _toggle_mute() -> void:
+	_audio_muted = audio.toggle_mute()
+	sim.emit_snapshot()
+	hud.set_status("Áudio mutado [M]." if _audio_muted else "Áudio ativado [M].")
 
 
 func _on_milestone_reached(title: String, reward: int) -> void:
+	var msg := "%s  •  +R$ %d mil" % [title, int(reward / 1000)]
+	_show_toast("MARCO ATINGIDO", msg, Color("#56f0a5"))
 	hud.set_status("Marco atingido: %s (+R$ %d mil)!" % [title, int(reward / 1000)])
+	if _audio_ready:
+		audio.play("milestone", 0.0)
+
+
+func _on_materials_changed(_stock: int, _cap: int) -> void:
+	if not _inspected_node_name.is_empty():
+		var idx: int = _find_lot_index_by_name(_inspected_node_name)
+		if idx >= 0:
+			var lot: Dictionary = houses.get_lots()[idx]
+			if String(lot.get("zone", "")) == "materials_depot":
+				_refresh_lot_inspector()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -159,12 +369,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_T: _cycle_time()
 			KEY_U: _toggle_xray()
+			KEY_M: _toggle_mute()
 			KEY_F3: _toggle_quality()
 			KEY_F5: _save_city()
 			KEY_F9: _load_city()
-			KEY_SPACE: sim.toggle_pause()
+			KEY_SPACE:
+				sim.toggle_pause()
+				if _audio_ready:
+					audio.play("click", 0.04, -5.0)
 			KEY_ESCAPE:
 				_road_pending = false
+				_selected_tile = Vector2i(999, 999)
 				hud.select_tool("inspect")
 			KEY_1: hud.select_tool("inspect")
 			KEY_2: hud.select_tool("road")
@@ -172,6 +387,400 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_4: hud.select_tool("commercial")
 			KEY_5: hud.select_tool("industrial")
 			KEY_6: hud.select_tool("bulldoze")
+			KEY_7: hud.select_tool("expand")
+
+
+func _find_lot_index_by_name(node_name: String) -> int:
+	if node_name.is_empty() or houses == null:
+		return -1
+	var lots: Array[Dictionary] = houses.get_lots()
+	for i in range(lots.size()):
+		if String(lots[i].get("node_name", "")) == node_name:
+			return i
+	return -1
+
+
+func _init_incident_markers() -> void:
+	_incident_root = Node3D.new()
+	_incident_root.name = "IncidentMarkers"
+	add_child(_incident_root)
+
+	_fire_outer_mat = StandardMaterial3D.new()
+	_fire_outer_mat.albedo_color = Color("#ff5a26")
+	_fire_outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_fire_inner_mat = StandardMaterial3D.new()
+	_fire_inner_mat.albedo_color = Color("#ffcb47")
+	_fire_inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_robbery_red_mat = StandardMaterial3D.new()
+	_robbery_red_mat.albedo_color = Color("#ff3b4a")
+	_robbery_red_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_robbery_blue_mat = StandardMaterial3D.new()
+	_robbery_blue_mat.albedo_color = Color("#3b92ff")
+	_robbery_blue_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_fire_ring_mat = StandardMaterial3D.new()
+	_fire_ring_mat.albedo_texture = _radius_ring_tex
+	_fire_ring_mat.albedo_color = Color(1.0, 0.36, 0.18, 0.85)
+	_fire_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fire_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fire_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	_robbery_ring_mat = StandardMaterial3D.new()
+	_robbery_ring_mat.albedo_texture = _radius_ring_tex
+	_robbery_ring_mat.albedo_color = Color(0.28, 0.56, 1.0, 0.85)
+	_robbery_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_robbery_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_robbery_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+
+func _on_incident_started(inc: Dictionary) -> void:
+	_create_incident_marker(inc)
+	hud.update_incidents(sim.get_active_incidents())
+	var is_fire: bool = String(inc.get("type", "fire")) == "fire"
+	var covered: bool = bool(inc.get("covered", false))
+	var c: Vector2 = inc["center"]
+	var y: float = terrain.mesh_height_at(c.x, c.y) + 12.0
+	var accent: Color = Color("#ff5b4a") if is_fire else Color("#4e8cff")
+	var sub: String = "Equipe local a caminho!" if covered else "Sem cobertura — despache ou construa %s!" % ("Bombeiros" if is_fire else "Polícia")
+	_show_toast(String(inc.get("title", "OCORRÊNCIA")).to_upper(), sub, accent)
+	fx_text.spawn(Vector3(c.x, y, c.y), String(inc.get("title", "Alerta!")), accent, 4.8, 1.6)
+	hud.set_status("%s %s" % [String(inc.get("title", "Ocorrência")), sub])
+	if _audio_ready:
+		audio.play("error", 0.03, -2.5)
+	if _inspected_node_name == String(inc.get("node_name", "")):
+		_refresh_lot_inspector()
+
+
+func _on_incident_resolved(inc: Dictionary, outcome: String, message: String) -> void:
+	_remove_incident_marker(int(inc.get("id", -1)))
+	hud.update_incidents(sim.get_active_incidents())
+	var c: Vector2 = inc["center"]
+	var y: float = terrain.mesh_height_at(c.x, c.y) + 11.0
+	var ok_outcome: bool = outcome != "failed"
+	var fx_col: Color = Color("#56f0a5") if ok_outcome else Color("#ff7b72")
+	fx_text.spawn(Vector3(c.x, y, c.y), message, fx_col, 4.2, 1.45)
+	hud.set_status(message)
+	if outcome == "failed":
+		_show_toast("OCORRÊNCIA NÃO ATENDIDA", message, Color("#ff7b72"))
+		if _audio_ready:
+			audio.play("error", 0.02, -2.0)
+	elif _audio_ready:
+		audio.play("complete", 0.04, -3.5)
+	if _inspected_node_name == String(inc.get("node_name", "")):
+		_refresh_lot_inspector()
+
+
+func _create_incident_marker(inc: Dictionary) -> void:
+	var inc_id: int = int(inc.get("id", -1))
+	if inc_id < 0 or _incident_root == null:
+		return
+	_remove_incident_marker(inc_id)
+
+	var node_name: String = String(inc.get("node_name", ""))
+	var is_fire: bool = String(inc.get("type", "fire")) == "fire"
+	var c: Vector2 = inc["center"]
+	var base_y: float = terrain.mesh_height_at(c.x, c.y)
+	var b_h := 8.0
+	var lot_idx: int = _find_lot_index_by_name(node_name)
+	if lot_idx >= 0:
+		var lot: Dictionary = houses.get_lots()[lot_idx]
+		b_h = houses.get_target_height(String(lot.get("zone", "residential")), int(lot.get("tier", 1)), int(lot.get("style", 0)))
+
+	var marker := Node3D.new()
+	marker.name = "Incident_%d" % inc_id
+	marker.position = Vector3(c.x, base_y, c.y)
+	_incident_root.add_child(marker)
+
+	var ring_mesh := PlaneMesh.new()
+	ring_mesh.size = Vector2(2.0, 2.0)
+	var ring := MeshInstance3D.new()
+	ring.mesh = ring_mesh
+	ring.scale = Vector3(7.4, 1.0, 7.4)
+	ring.position = Vector3(0.0, 0.35, 0.0)
+	ring.material_override = _fire_ring_mat if is_fire else _robbery_ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.add_child(ring)
+
+	var entry := {
+		"node": marker,
+		"node_name": node_name,
+		"center": c,
+		"type": String(inc.get("type", "fire")),
+		"top_y": b_h + 2.8,
+		"ring": ring,
+	}
+
+	if is_fire:
+		var outer_mesh := CylinderMesh.new()
+		outer_mesh.top_radius = 0.08
+		outer_mesh.bottom_radius = 1.65
+		outer_mesh.height = 4.2
+		outer_mesh.radial_segments = 6
+
+		var inner_mesh := CylinderMesh.new()
+		inner_mesh.top_radius = 0.05
+		inner_mesh.bottom_radius = 1.05
+		inner_mesh.height = 2.9
+		inner_mesh.radial_segments = 6
+
+		var flame_a := MeshInstance3D.new()
+		flame_a.mesh = outer_mesh
+		flame_a.position = Vector3(0.0, b_h * 0.72 + 1.8, 0.0)
+		flame_a.material_override = _fire_outer_mat
+		flame_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(flame_a)
+
+		var flame_b := MeshInstance3D.new()
+		flame_b.mesh = inner_mesh
+		flame_b.position = Vector3(0.0, b_h * 0.72 + 1.6, 0.0)
+		flame_b.material_override = _fire_inner_mat
+		flame_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(flame_b)
+
+		var beacon := MeshInstance3D.new()
+		var b_mesh := BoxMesh.new()
+		b_mesh.size = Vector3(1.5, 1.5, 1.5)
+		beacon.mesh = b_mesh
+		beacon.position = Vector3(0.0, b_h + 4.2, 0.0)
+		beacon.rotation = Vector3(PI * 0.25, 0.0, PI * 0.25)
+		beacon.material_override = _fire_outer_mat
+		beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(beacon)
+
+		entry["flame_a"] = flame_a
+		entry["flame_b"] = flame_b
+		entry["beacon"] = beacon
+	else:
+		var bar_mesh := BoxMesh.new()
+		bar_mesh.size = Vector3(1.9, 0.9, 1.2)
+		var bar_l := MeshInstance3D.new()
+		bar_l.mesh = bar_mesh
+		bar_l.position = Vector3(-1.05, b_h + 3.2, 0.0)
+		bar_l.material_override = _robbery_red_mat
+		bar_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(bar_l)
+
+		var bar_r := MeshInstance3D.new()
+		bar_r.mesh = bar_mesh
+		bar_r.position = Vector3(1.05, b_h + 3.2, 0.0)
+		bar_r.material_override = _robbery_blue_mat
+		bar_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(bar_r)
+
+		entry["bar_l"] = bar_l
+		entry["bar_r"] = bar_r
+
+	_incident_markers[inc_id] = entry
+
+
+func _remove_incident_marker(inc_id: int) -> void:
+	if not _incident_markers.has(inc_id):
+		return
+	var entry: Dictionary = _incident_markers[inc_id]
+	var node: Node = entry["node"] as Node
+	if node != null and is_instance_valid(node):
+		node.queue_free()
+	_incident_markers.erase(inc_id)
+
+
+func _remove_incident_markers_for_lot(node_name: String) -> void:
+	var to_remove: Array[int] = []
+	for key_raw in _incident_markers.keys():
+		var inc_id: int = int(key_raw)
+		var entry: Dictionary = _incident_markers[inc_id]
+		if String(entry.get("node_name", "")) == node_name:
+			to_remove.append(inc_id)
+	for inc_id in to_remove:
+		_remove_incident_marker(inc_id)
+
+
+func _clear_all_incident_markers() -> void:
+	for key_raw in _incident_markers.keys():
+		var entry: Dictionary = _incident_markers[key_raw]
+		var node: Node = entry["node"] as Node
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_incident_markers.clear()
+
+
+func _realign_incident_markers() -> void:
+	for key_raw in _incident_markers.keys():
+		var entry: Dictionary = _incident_markers[key_raw]
+		var node: Node3D = entry["node"] as Node3D
+		if node != null and is_instance_valid(node):
+			var c: Vector2 = entry["center"]
+			node.position.y = terrain.mesh_height_at(c.x, c.y)
+
+
+func _update_incident_markers(delta: float) -> void:
+	if _incident_markers.is_empty():
+		return
+	_incident_anim_time += delta
+	var flash_a: bool = fmod(_incident_anim_time, 0.56) < 0.28
+	var pulse: float = 0.92 + sin(_incident_anim_time * 7.0) * 0.14
+
+	for key_raw in _incident_markers.keys():
+		var entry: Dictionary = _incident_markers[key_raw]
+		var marker: Node3D = entry["node"] as Node3D
+		if marker == null or not is_instance_valid(marker):
+			continue
+		var ring: MeshInstance3D = entry["ring"] as MeshInstance3D
+		if ring != null:
+			var rs: float = 7.2 + sin(_incident_anim_time * 5.0) * 0.75
+			ring.scale = Vector3(rs, 1.0, rs)
+		if String(entry["type"]) == "fire":
+			var fa: MeshInstance3D = entry["flame_a"] as MeshInstance3D
+			var fb: MeshInstance3D = entry["flame_b"] as MeshInstance3D
+			var bc: MeshInstance3D = entry["beacon"] as MeshInstance3D
+			if fa != null:
+				fa.scale = Vector3(pulse, 0.90 + absf(sin(_incident_anim_time * 11.0)) * 0.35, pulse)
+				fa.rotation.y += delta * 2.2
+			if fb != null:
+				fb.scale = Vector3(0.95 + cos(_incident_anim_time * 13.0) * 0.14, 0.85 + absf(cos(_incident_anim_time * 14.0)) * 0.38, 0.95 + cos(_incident_anim_time * 13.0) * 0.14)
+				fb.rotation.y -= delta * 3.1
+			if bc != null:
+				bc.position.y = float(entry["top_y"]) + 1.4 + sin(_incident_anim_time * 4.5) * 0.55
+				bc.rotation.y += delta * 2.4
+		else:
+			var bl: MeshInstance3D = entry["bar_l"] as MeshInstance3D
+			var br: MeshInstance3D = entry["bar_r"] as MeshInstance3D
+			if bl != null and br != null:
+				bl.material_override = _robbery_red_mat if flash_a else _robbery_blue_mat
+				br.material_override = _robbery_blue_mat if flash_a else _robbery_red_mat
+				bl.position.y = float(entry["top_y"]) + 0.6 + sin(_incident_anim_time * 4.2) * 0.35
+				br.position.y = bl.position.y
+
+
+func _start_construction_site(
+	lot: Dictionary,
+	zone: String,
+	tier: int,
+	yaw: float,
+	is_upgrade: bool = false,
+	start_ratio: float = 0.0
+) -> void:
+	var center: Vector2 = lot["center"]
+	var node_name: String = String(lot.get("node_name", ""))
+	var style: int = int(lot.get("style", 0))
+	var level: float = float(lot.get("level", terrain.mesh_height_at(center.x, center.y)))
+	var lot_w: float = float(lot.get("width", 10.0))
+	var lot_d: float = float(lot.get("depth", 11.0))
+
+	var build_s: float = sim.get_build_duration(zone, tier, is_upgrade)
+	var target_h: float = houses.get_target_height(zone, tier, style)
+	var base_label: String = houses.get_zone_label(zone)
+	var z_label: String = ("Reforma %s" % base_label) if is_upgrade else base_label
+
+	var site = CONSTRUCTION_SCRIPT.new()
+	site.name = "Site_%s" % node_name
+	site.position = Vector3(center.x, level, center.y)
+	site.rotation.y = yaw
+	site.visible = not _xray_active
+	add_child(site)
+	site.setup(Vector2(lot_w, lot_d), target_h, build_s, z_label)
+
+	# Mantem o predio escondido dentro do MultiMesh ate o estagio de acabamento.
+	houses.set_lot_reveal(node_name, 0.0, start_ratio)
+
+	var entry := {
+		"site": site,
+		"node_name": node_name,
+		"center": center,
+		"target_h": target_h,
+		"label": z_label,
+		"is_upgrade": is_upgrade,
+		"tier": tier,
+		"start_ratio": start_ratio,
+	}
+	site.stage_changed.connect(func(new_stage: int) -> void:
+		if _audio_ready:
+			audio.play("stage", 0.05, -2.5)
+		var stage_txt := "Estrutura" if new_stage == 2 else "Acabamento"
+		var cur_y: float = terrain.mesh_height_at(center.x, center.y)
+		fx_text.spawn(Vector3(center.x, cur_y + target_h * 0.7 + 4.0, center.y), stage_txt, Color("#ffd86b"), 3.2, 1.15)
+	)
+	_active_sites.append(entry)
+
+
+func _is_lot_under_construction(node_name: String) -> bool:
+	for entry in _active_sites:
+		if String(entry["node_name"]) == node_name:
+			return true
+	return false
+
+
+func _cancel_site_for_lot(node_name: String) -> void:
+	for i in range(_active_sites.size() - 1, -1, -1):
+		var entry: Dictionary = _active_sites[i]
+		if String(entry["node_name"]) == node_name:
+			var site: Node = entry["site"] as Node
+			if site != null and is_instance_valid(site):
+				site.queue_free()
+			_active_sites.remove_at(i)
+
+
+func _clear_active_sites() -> void:
+	for entry in _active_sites:
+		var site: Node = entry["site"] as Node
+		if site != null and is_instance_valid(site):
+			site.queue_free()
+	_active_sites.clear()
+
+
+func _realign_active_sites() -> void:
+	for entry in _active_sites:
+		var site: Node3D = entry["site"] as Node3D
+		if site != null and is_instance_valid(site):
+			var c: Vector2 = entry["center"]
+			site.position.y = terrain.mesh_height_at(c.x, c.y)
+
+
+func _update_active_sites(sim_delta: float) -> void:
+	var i: int = _active_sites.size() - 1
+	while i >= 0:
+		var entry: Dictionary = _active_sites[i]
+		var site = entry["site"]
+		if site == null or not is_instance_valid(site):
+			_active_sites.remove_at(i)
+			i -= 1
+			continue
+		site.advance(sim_delta)
+		var node_name: String = String(entry["node_name"])
+		var start_ratio: float = float(entry["start_ratio"])
+		var reveal: float = float(site.get_building_reveal())
+		houses.set_lot_reveal(node_name, reveal, start_ratio)
+
+		if site.finished:
+			houses.set_lot_reveal(node_name, 1.0, start_ratio)
+			houses.play_lot_pop_in(node_name)
+			var c: Vector2 = entry["center"]
+			var h: float = terrain.mesh_height_at(c.x, c.y) + float(entry["target_h"]) + 2.5
+			var done_txt := "Nível %d!" % int(entry["tier"]) if bool(entry["is_upgrade"]) else "Concluído!"
+			fx_text.spawn(Vector3(c.x, h, c.y), done_txt, Color("#56f0a5"), 4.2, 1.45)
+			hud.set_status("%s concluído!" % String(entry["label"]))
+			if _audio_ready:
+				audio.play("complete", 0.0)
+			site.queue_free()
+			_active_sites.remove_at(i)
+			if _inspected_node_name == node_name:
+				_refresh_lot_inspector()
+		i -= 1
+
+
+func _create_radius_ring_tex() -> ImageTexture:
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var d: float = Vector2(float(x) - half, float(y) - half).length() / half
+			var fill_a: float = 0.14 if d <= 1.0 else 0.0
+			var border_a: float = 0.78 * clampf(1.0 - absf(d - 0.965) / 0.030, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(maxf(fill_a, border_a), 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
 
 
 func _create_ghosts() -> void:
@@ -208,12 +817,44 @@ func _create_ghosts() -> void:
 	_ghost_road.visible = false
 	add_child(_ghost_road)
 
+	_ghost_radius_mat = StandardMaterial3D.new()
+	_ghost_radius_mat.albedo_texture = _radius_ring_tex
+	_ghost_radius_mat.albedo_color = Color(0.24, 0.90, 0.62, 0.65)
+	_ghost_radius_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_radius_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost_radius_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var r_mesh := PlaneMesh.new()
+	r_mesh.size = Vector2(2.0, 2.0)
+	_ghost_radius = MeshInstance3D.new()
+	_ghost_radius.mesh = r_mesh
+	_ghost_radius.material_override = _ghost_radius_mat
+	_ghost_radius.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost_radius.visible = false
+	add_child(_ghost_radius)
+
+
+func _show_radius_preview(world_pos: Vector3, radius: float, col: Color) -> void:
+	if _ghost_radius == null or radius <= 0.1:
+		_hide_radius_preview()
+		return
+	_ghost_radius.visible = true
+	_ghost_radius.position = Vector3(world_pos.x, world_pos.y + 0.48, world_pos.z)
+	_ghost_radius.scale = Vector3(radius, 1.0, radius)
+	_ghost_radius_mat.albedo_color = Color(col.r, col.g, col.b, 0.62)
+
+
+func _hide_radius_preview() -> void:
+	if _ghost_radius != null:
+		_ghost_radius.visible = false
+
 
 func _hide_ghosts() -> void:
 	if _ghost_lot != null:
 		_ghost_lot.visible = false
 	if _ghost_road != null:
 		_ghost_road.visible = false
+	_hide_radius_preview()
 
 
 func _update_ghost(screen_pos: Vector2) -> void:
@@ -222,16 +863,28 @@ func _update_ghost(screen_pos: Vector2) -> void:
 		_hide_ghosts()
 		return
 	var raw: Vector3 = hit.get("position", Vector3.ZERO)
-	if current_tool in ["residential", "commercial", "industrial"]:
+	var map_limit: float = float(terrain.HALF_SIZE) - 4.0
+	if absf(raw.x) >= map_limit or absf(raw.z) >= map_limit:
+		_hide_ghosts()
+		return
+	if current_tool in BUILD_TOOLS:
 		_ghost_road.visible = false
-		var ok: bool = raw.y >= -1.0 and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw)
+		var ok: bool = raw.y >= -1.0 and terrain.is_world_owned(raw.x, raw.z) and not roads.is_on_road(raw, 6.0) and houses.can_place_house(raw)
+		var afford_ok: bool = sim.can_afford(sim.get_zone_cost(current_tool)) and sim.can_afford_materials(sim.get_material_cost(current_tool))
 		_ghost_lot.visible = true
 		_ghost_lot.position = Vector3(raw.x, raw.y + 0.35, raw.z)
 		_ghost_lot.rotation.y = houses.facade_heading_at(raw)
-		_ghost_lot.material_override = _ghost_ok_mat if ok else _ghost_bad_mat
+		_ghost_lot.material_override = _ghost_ok_mat if (ok and afford_ok) else _ghost_bad_mat
 		_ghost_arrow.material_override = _ghost_lot.material_override
+		var radius: float = sim.get_service_radius(current_tool, 1)
+		if radius > 0.0:
+			var rc: Color = SERVICE_RING_COLORS.get(current_tool, Color("#56f0a5"))
+			_show_radius_preview(raw, radius, rc if (ok and afford_ok) else Color("#ff5b4a"))
+		else:
+			_hide_radius_preview()
 	elif current_tool == "bulldoze":
 		_ghost_road.visible = false
+		_hide_radius_preview()
 		var idx: int = houses.get_lot_at(raw, 7.5)
 		if idx >= 0:
 			var lot: Dictionary = houses.get_lots()[idx]
@@ -245,13 +898,14 @@ func _update_ghost(screen_pos: Vector2) -> void:
 			_ghost_lot.visible = false
 	elif current_tool == "road":
 		_ghost_lot.visible = false
+		_hide_radius_preview()
 		var snapped: Vector3 = roads.snap_point(raw)["position"]
 		if not _road_pending:
 			_ghost_road.visible = true
 			_ghost_road.position = Vector3(snapped.x, snapped.y + 0.25, snapped.z)
 			_ghost_road.scale = Vector3(1.0, 1.0, 3.0)
 			_ghost_road.rotation = Vector3.ZERO
-			_ghost_road.material_override = _ghost_ok_mat
+			_ghost_road.material_override = _ghost_ok_mat if terrain.is_world_owned(snapped.x, snapped.z) else _ghost_bad_mat
 		else:
 			var seg: Vector3 = snapped - _pending_start
 			var length: float = Vector2(seg.x, seg.z).length()
@@ -263,6 +917,17 @@ func _update_ghost(screen_pos: Vector2) -> void:
 			_ghost_road.rotation = Vector3(0.0, atan2(seg.x, seg.z), 0.0)
 			_ghost_road.material_override = _ghost_ok_mat if ok else _ghost_bad_mat
 			hud.set_status("Rua: %.0f m  |  %s" % [length, "Válida • clique para construir" if ok else String(check["reason"])])
+	elif current_tool == "expand":
+		_hide_ghosts()
+		var tile: Vector2i = terrain.tile_from_world(raw.x, raw.z)
+		terrain.set_hovered_tile(tile)
+		var info: Dictionary = terrain.get_tile_info(tile)
+		if bool(info["owned"]):
+			hud.set_status("%s • Já pertence à cidade" % String(info["name"]))
+		elif bool(info["can_buy"]):
+			hud.set_status("%s • R$ %d mil • clique para inspecionar/comprar" % [String(info["name"]), int(info["cost"]) / 1000])
+		else:
+			hud.set_status("%s • Bloqueada (compre uma área vizinha primeiro)" % String(info["name"]))
 	else:
 		_hide_ghosts()
 
@@ -271,38 +936,65 @@ func _cycle_time() -> void:
 	_time_index = (_time_index + 1) % TIME_PRESETS.size()
 	_apply_time_preset(_time_index)
 	sim.emit_snapshot()
+	if _audio_ready:
+		audio.play("toggle", 0.04, -3.0)
 
 
 func _toggle_quality() -> void:
 	_high_quality = not _high_quality
 	_apply_quality_preset(_high_quality)
 	sim.emit_snapshot()
+	if _audio_ready:
+		audio.play("toggle", 0.04, -3.0)
 
 
 func _toggle_xray() -> void:
 	_xray_active = not _xray_active
 	underground.set_active(_xray_active)
+	if terrain != null:
+		terrain.set_xray_mode(_xray_active)
 	if houses != null:
 		houses.visible = not _xray_active
 	if neighborhood_details != null:
 		neighborhood_details.visible = not _xray_active
 	if vegetation != null:
 		vegetation.visible = not _xray_active
+	if _incident_root != null:
+		_incident_root.visible = not _xray_active
+	for entry in _active_sites:
+		var site: Node3D = entry["site"] as Node3D
+		if site != null and is_instance_valid(site):
+			site.visible = not _xray_active
 	sim.emit_snapshot()
 	_update_status()
+	if _audio_ready:
+		audio.play("toggle", 0.04, -2.0)
 
 
 func _on_sim_updated(snap: Dictionary) -> void:
+	if snap.has("speed"):
+		var sv: int = int(snap["speed"])
+		_sim_paused = (sv == 0)
+		if sv > 0:
+			_sim_speed = float(sv)
 	if hud != null:
-		hud.update_simulation(snap, String(TIME_PRESETS[_time_index]["name"]), _high_quality, _xray_active)
+		hud.update_simulation(snap, String(TIME_PRESETS[_time_index]["name"]), _high_quality, _xray_active, _audio_muted)
 
 
 func _on_tool_changed(tool: String) -> void:
 	current_tool = tool
 	_road_pending = false
+	_inspected_lot_idx = -1
+	_inspected_node_name = ""
 	_hide_ghosts()
-	if tool != "inspect" and hud != null:
+	if tool != "expand":
+		_selected_tile = Vector2i(999, 999)
+	if terrain != null:
+		terrain.set_expand_mode(tool == "expand")
+	if hud != null:
 		hud.hide_inspector()
+	if _audio_ready:
+		audio.play("click", 0.05, -4.0)
 	_update_status()
 
 
@@ -311,45 +1003,82 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 	if hit.is_empty():
 		return
 	var raw: Vector3 = hit.get("position", Vector3.ZERO)
-	if absf(raw.x) >= 116.0 or absf(raw.z) >= 116.0:
+	var map_limit: float = float(terrain.HALF_SIZE) - 4.0
+	if absf(raw.x) >= map_limit or absf(raw.z) >= map_limit:
 		return
 
-	if current_tool in ["residential", "commercial", "industrial"]:
+	if current_tool in BUILD_TOOLS:
 		var cost: int = sim.get_zone_cost(current_tool)
+		var mat_cost: int = sim.get_material_cost(current_tool)
 		if raw.y < -1.0:
 			hud.set_status("Não é possível construir na água.")
+			audio.play("error", 0.02, -3.0)
+		elif not terrain.is_world_owned(raw.x, raw.z):
+			hud.set_status("Área ainda não comprada — pressione [7] para expandir.")
+			audio.play("error", 0.02, -3.0)
 		elif roads.is_on_road(raw, 6.0):
 			hud.set_status("Lote muito perto da via ou da calçada.")
+			audio.play("error", 0.02, -3.0)
 		elif not sim.can_afford(cost):
 			hud.set_status("Caixa insuficiente (precisa de R$ %d mil)." % int(cost / 1000))
-		elif houses.add_house(raw, houses.house_count, true, current_tool, 1):
-			sim.spend(cost)
-			neighborhood_details.rebuild()
-			if _xray_active:
-				underground.rebuild()
-			_update_status()
+			audio.play("error", 0.02, -3.0)
+		elif not sim.can_afford_materials(mat_cost):
+			hud.set_status("Materiais insuficientes (precisa de %dt — use uma Fábrica ou Depósito)." % mat_cost)
+			audio.play("error", 0.02, -3.0)
 		else:
-			hud.set_status("Lote inválido: fora do mapa ou sobre outra construção.")
+			var yaw: float = houses.facade_heading_at(raw)
+			if houses.add_house(raw, houses.house_count, true, current_tool, 1, true):
+				sim.spend(cost)
+				if mat_cost > 0:
+					sim.spend_materials(mat_cost)
+				vegetation.clear_area(Vector2(raw.x, raw.z), 9.0)
+				neighborhood_details.rebuild()
+				var lots_after: Array[Dictionary] = houses.get_lots()
+				if not lots_after.is_empty():
+					var new_lot: Dictionary = lots_after[lots_after.size() - 1]
+					_start_construction_site(new_lot, current_tool, 1, yaw, false, 0.0)
+				var fx_msg := "-R$ %dk • -%dt" % [int(cost / 1000), mat_cost] if mat_cost > 0 else "-R$ %dk" % int(cost / 1000)
+				fx_text.spawn(Vector3(raw.x, raw.y + 4.5, raw.z), fx_msg, Color("#ff8d78"))
+				audio.play("build")
+				if _xray_active:
+					underground.rebuild()
+				_update_status()
+			else:
+				hud.set_status("Lote inválido: fora do mapa ou sobre outra construção.")
+				audio.play("error", 0.02, -3.0)
 	elif current_tool == "road":
 		var snapped: Vector3 = roads.snap_point(raw)["position"]
 		if not _road_pending:
+			if not terrain.is_world_owned(snapped.x, snapped.z):
+				hud.set_status("Área ainda não comprada — pressione [7] para expandir.")
+				audio.play("error", 0.02, -3.0)
+				return
 			_pending_start = snapped
 			_road_pending = true
+			audio.play("click", 0.04, -3.0)
 			hud.set_status("Rua iniciada — clique no ponto final (snap ativo).")
 		else:
 			var check: Dictionary = roads.can_build_road(_pending_start, snapped, houses.get_lots())
 			if not bool(check["ok"]):
 				_road_pending = false
 				hud.set_status("Rua recusada: %s." % String(check["reason"]))
+				audio.play("error", 0.02, -3.0)
 			elif not sim.can_afford(CITY_SIM_SCRIPT.ROAD_COST):
 				_road_pending = false
 				hud.set_status("Caixa insuficiente para nova via (R$ 5 mil).")
+				audio.play("error", 0.02, -3.0)
 			elif roads.build_road(_pending_start, snapped):
 				sim.spend(CITY_SIM_SCRIPT.ROAD_COST)
+				vegetation.clear_segment(_pending_start, snapped, 9.0)
 				houses.realign_to_terrain()
+				_realign_active_sites()
+				_realign_incident_markers()
 				neighborhood_details.rebuild()
 				urban_props.rebuild()
 				traffic.rebuild()
+				var mid: Vector3 = (_pending_start + snapped) * 0.5
+				fx_text.spawn(Vector3(mid.x, mid.y + 3.8, mid.z), "-R$ %d mil" % int(CITY_SIM_SCRIPT.ROAD_COST / 1000), Color("#ff9c78"))
+				audio.play("road")
 				if _xray_active:
 					underground.rebuild()
 				_road_pending = false
@@ -357,48 +1086,311 @@ func _on_ground_tapped(screen_position: Vector2) -> void:
 				_update_status()
 	elif current_tool == "bulldoze":
 		_on_demolish_requested(houses.get_lot_at(raw, 7.5))
+	elif current_tool == "expand":
+		var tile: Vector2i = terrain.tile_from_world(raw.x, raw.z)
+		_selected_tile = tile
+		audio.play("click", 0.04, -4.0)
+		_refresh_tile_inspector()
 	else:
 		var idx: int = houses.get_lot_at(raw, 7.5)
 		if idx >= 0:
 			var lot: Dictionary = houses.get_lots()[idx]
-			var z: String = String(lot.get("zone", "residential"))
-			var tier: int = int(lot.get("tier", 1))
-			var z_label := "Residencial" if z == "residential" else ("Comercial" if z == "commercial" else "Infra / Serviços")
-			hud.show_inspector(idx, "%s • Nível %d" % [z_label, tier],
-				"Lote: %s\nEvolução: R$ %d mil\nCota: %.1f m" % [String(lot["node_name"]), 8 * tier, float(lot["level"])])
+			_inspected_lot_idx = idx
+			_inspected_node_name = String(lot["node_name"])
+			audio.play("click", 0.04, -4.0)
+			_refresh_lot_inspector()
 		else:
+			_inspected_lot_idx = -1
+			_inspected_node_name = ""
+			_hide_radius_preview()
 			hud.hide_inspector()
 			hud.set_status("Terreno: x %.0f | z %.0f | altitude %.1f m" % [raw.x, raw.z, raw.y])
+
+
+func _refresh_lot_inspector() -> void:
+	if _inspected_node_name.is_empty():
+		return
+	var idx: int = _find_lot_index_by_name(_inspected_node_name)
+	if idx < 0:
+		_inspected_lot_idx = -1
+		_inspected_node_name = ""
+		_hide_radius_preview()
+		hud.hide_inspector()
+		return
+
+	_inspected_lot_idx = idx
+	var lot: Dictionary = houses.get_lots()[idx]
+	var z: String = String(lot.get("zone", "residential"))
+	var tier: int = clampi(int(lot.get("tier", 1)), 1, 3)
+	var c: Vector2 = lot["center"]
+	var under_work: bool = _is_lot_under_construction(_inspected_node_name)
+	var z_label: String = houses.get_zone_label(z)
+	var tier_label: String = sim.get_tier_label(z, tier)
+	var status_extra := " (Em obra)" if under_work else ""
+
+	var lines: Array[String] = []
+	lines.append("Lote: %s  •  Nível %d/3" % [_inspected_node_name, tier])
+	lines.append("Cota do terreno: %.1f m" % float(lot.get("level", 0.0)))
+
+	match z:
+		"factory":
+			lines.append("Produção: +%dt de materiais/mês" % (22 * tier))
+		"materials_depot":
+			lines.append("Armazenagem: +%dt • Estoque: %d/%dt" % [200 * tier, sim.materials, sim.materials_cap])
+			if under_work:
+				lines.append("Conclua a obra para abrir o mercado.")
+		"power_plant":
+			lines.append("Geração: +%d MW de energia" % (380 * tier))
+		"telecom_5g":
+			lines.append("Efeito: +30% receita comercial no raio")
+		"bus_stop":
+			lines.append("Efeito: +12% renda e humor no raio")
+		"police":
+			lines.append("Efeito: contém assaltos no raio")
+		"fire_station":
+			lines.append("Efeito: apaga incêndios no raio")
+		"school":
+			lines.append("Efeito: educação no raio + bônus global")
+		"city_hall":
+			lines.append("Bônus global: +%d%% renda • +%dt estoque" % [tier * 15, tier * 100])
+		"park":
+			lines.append("Efeito: lazer, humor e valorização")
+		"residential", "commercial", "industrial":
+			if z == "industrial":
+				lines.append("Produz energia, água e +%dt mat/mês" % (6 * tier))
+			var cov: Dictionary = sim.get_coverage_at(c)
+			var tags: Array[String] = []
+			if bool(cov["telecom_5g"]): tags.append("5G")
+			if bool(cov["bus_stop"]): tags.append("Ônibus")
+			if bool(cov["police"]): tags.append("Polícia")
+			if bool(cov["fire_station"]): tags.append("Bombeiros")
+			if bool(cov["school"]): tags.append("Escola")
+			if bool(cov["park"]): tags.append("Parque")
+			lines.append("Cobertura: %s" % (", ".join(tags) if not tags.is_empty() else "Nenhuma ainda"))
+
+	var radius: float = sim.get_service_radius(z, tier)
+	if radius > 0.0:
+		lines.append("Raio de serviço: %.0f m" % radius)
+		_show_radius_preview(Vector3(c.x, terrain.mesh_height_at(c.x, c.y), c.y), radius, SERVICE_RING_COLORS.get(z, Color("#56f0a5")))
+	else:
+		_hide_radius_preview()
+
+	var up_cost: int = sim.get_upgrade_cost(z, tier)
+	var up_mat: int = sim.get_upgrade_material_cost(z, tier)
+	var up_btn_txt := "Nível máximo"
+	var can_up := false
+	if tier >= 3:
+		lines.append("Evolução: Nível máximo atingido")
+	elif under_work:
+		lines.append("Evolução: Aguarde o fim da obra")
+		up_btn_txt = "Em obra..."
+	else:
+		var mat_part := " + %dt" % up_mat if up_mat > 0 else ""
+		lines.append("Evolução: R$ %d mil%s" % [int(up_cost / 1000), mat_part])
+		up_btn_txt = "Evoluir (R$ %dk%s)" % [int(up_cost / 1000), mat_part]
+		can_up = sim.can_afford(up_cost) and sim.can_afford_materials(up_mat)
+
+	hud.show_inspector(idx, "%s • %s%s" % [z_label, tier_label, status_extra], "\n".join(lines), up_btn_txt, can_up)
+
+	if z == "materials_depot" and not under_work:
+		var prices: Dictionary = sim.get_mat_trade_prices()
+		hud.show_market_controls(int(prices["buy_unit"]), int(prices["sell_unit"]), sim.materials, sim.materials_cap, sim.funds)
+	else:
+		hud.hide_market_controls()
+
+	var inc: Dictionary = sim.get_incident_for_lot(_inspected_node_name)
+	if not inc.is_empty():
+		var covered: bool = bool(inc.get("covered", false))
+		var inc_id: int = int(inc.get("id", -1))
+		var d_cost: int = int(inc.get("resolve_cost", 2000))
+		if covered:
+			var rem_a: int = maxi(1, int(ceilf(float(inc.get("auto_timer", 4.0)))))
+			hud.show_incident_action(inc_id, "%s — equipe local a caminho (%ds)" % [String(inc["title"]), rem_a], "Aguardando...", false, false)
+		else:
+			var rem: int = maxi(0, int(ceilf(float(inc.get("timer", 20.0)))))
+			hud.show_incident_action(inc_id, "%s — SEM cobertura (%ds)" % [String(inc["title"]), rem], "Despachar (R$ %dk)" % int(d_cost / 1000), true, sim.can_afford(d_cost))
+	else:
+		hud.hide_incident_action()
+
+
+func _on_buy_materials_requested(qty: int) -> void:
+	var res: Dictionary = sim.buy_materials(qty)
+	if not bool(res["ok"]):
+		hud.set_status(String(res["reason"]))
+		audio.play("error", 0.02, -3.0)
+		return
+	var bought: int = int(res["qty"])
+	var cost: int = int(res["cost"])
+	var msg := "Comprado +%dt de materiais (-R$ %.1f mil)." % [bought, float(cost) / 1000.0]
+	hud.set_status(msg)
+	_spawn_fx_on_inspected("+%dt mat" % bought, Color("#56f0a5"))
+	if _audio_ready:
+		audio.play("click", 0.04, -3.0)
+	_refresh_lot_inspector()
+
+
+func _on_sell_materials_requested(qty: int) -> void:
+	var res: Dictionary = sim.sell_materials(qty)
+	if not bool(res["ok"]):
+		hud.set_status(String(res["reason"]))
+		audio.play("error", 0.02, -3.0)
+		return
+	var sold: int = int(res["qty"])
+	var gain: int = int(res["gain"])
+	var msg := "Vendido -%dt de materiais (+R$ %.1f mil)." % [sold, float(gain) / 1000.0]
+	hud.set_status(msg)
+	_spawn_fx_on_inspected("+R$ %.1f mil" % (float(gain) / 1000.0), Color("#ffd86b"))
+	if _audio_ready:
+		audio.play("complete", 0.04, -4.0)
+	_refresh_lot_inspector()
+
+
+func _on_dispatch_incident_requested(incident_id: int) -> void:
+	var res: Dictionary = sim.resolve_incident(incident_id, true)
+	if not bool(res["ok"]):
+		hud.set_status(String(res["reason"]))
+		audio.play("error", 0.02, -3.0)
+		return
+	hud.set_status(String(res.get("message", "Equipe despachada!")))
+	_refresh_lot_inspector()
+
+
+func _spawn_fx_on_inspected(text: String, col: Color) -> void:
+	if _inspected_node_name.is_empty():
+		return
+	var idx: int = _find_lot_index_by_name(_inspected_node_name)
+	if idx < 0:
+		return
+	var lot: Dictionary = houses.get_lots()[idx]
+	var c: Vector2 = lot["center"]
+	var h: float = terrain.mesh_height_at(c.x, c.y) + houses.get_target_height(String(lot.get("zone", "residential")), int(lot.get("tier", 1)), int(lot.get("style", 0))) + 2.0
+	fx_text.spawn(Vector3(c.x, h, c.y), text, col, 3.8, 1.35)
+
+
+func _refresh_tile_inspector() -> void:
+	if not terrain.is_valid_tile(_selected_tile):
+		return
+	var info: Dictionary = terrain.get_tile_info(_selected_tile)
+	var cost: int = int(info["cost"])
+	var cost_k: int = int(cost / 1000)
+	if bool(info["owned"]):
+		hud.show_tile_inspector(String(info["name"]), "Área: 240 × 240 m\nStatus: Pertence à cidade", "Já comprada", false)
+	elif not bool(info["can_buy"]):
+		hud.show_tile_inspector(String(info["name"]), "Área: 240 × 240 m\nStatus: Bloqueada\nCompre uma área vizinha antes.", "Bloqueada", false)
+	else:
+		var afford: bool = sim.can_afford(cost)
+		var st_txt := "Disponível para compra" if afford else "Caixa insuficiente"
+		hud.show_tile_inspector(String(info["name"]), "Área: 240 × 240 m\nValor: R$ %d mil\nStatus: %s" % [cost_k, st_txt], "Comprar (R$ %d mil)" % cost_k, afford)
+
+
+func _on_buy_tile_requested() -> void:
+	if not terrain.is_valid_tile(_selected_tile):
+		return
+	var info: Dictionary = terrain.get_tile_info(_selected_tile)
+	var cost: int = int(info["cost"])
+	if not bool(info["can_buy"]):
+		hud.set_status("Esta área não pode ser comprada agora.")
+		audio.play("error", 0.02, -3.0)
+	elif not sim.can_afford(cost):
+		hud.set_status("Caixa insuficiente (precisa de R$ %d mil)." % int(cost / 1000))
+		audio.play("error", 0.02, -3.0)
+	elif terrain.purchase_tile(_selected_tile):
+		sim.spend(cost)
+		var c: Vector2 = info["center"]
+		var h: float = maxf(terrain.mesh_height_at(c.x, c.y), terrain.get_water_level()) + 7.0
+		fx_text.spawn(Vector3(c.x, h, c.y), "Nova Área!", Color("#4df5a8"), 7.0, 1.8)
+		_show_toast("TERRITÓRIO EXPANDIDO", "%s  •  -R$ %d mil" % [String(info["name"]), int(cost / 1000)], Color("#4df5a8"))
+		audio.play("buy_tile", 0.0)
+		_refresh_tile_inspector()
+		hud.set_status("Nova área adquirida: %s! (-R$ %d mil)" % [String(info["name"]), int(cost / 1000)])
 
 
 func _on_upgrade_requested(lot_index: int) -> void:
 	var lots: Array[Dictionary] = houses.get_lots()
 	if lot_index < 0 or lot_index >= lots.size():
 		return
-	var tier: int = int(lots[lot_index].get("tier", 1))
-	var cost: int = 8000 * tier
+	var lot: Dictionary = lots[lot_index]
+	var node_name: String = String(lot["node_name"])
+	if _is_lot_under_construction(node_name):
+		hud.set_status("Aguarde a obra terminar para evoluir este lote.")
+		audio.play("error", 0.02, -3.0)
+		return
+	var zone: String = String(lot.get("zone", "residential"))
+	var tier: int = int(lot.get("tier", 1))
+	var style: int = int(lot.get("style", 0))
 	if tier >= 3:
 		hud.set_status("Este lote já atingiu o nível máximo (3).")
-	elif not sim.can_afford(cost):
+		audio.play("error", 0.02, -3.0)
+		return
+	var cost: int = sim.get_upgrade_cost(zone, tier)
+	var mat_cost: int = sim.get_upgrade_material_cost(zone, tier)
+	if not sim.can_afford(cost):
 		hud.set_status("Caixa insuficiente para evoluir (R$ %d mil)." % int(cost / 1000))
-	elif houses.upgrade_lot(lot_index):
+		audio.play("error", 0.02, -3.0)
+		return
+	if not sim.can_afford_materials(mat_cost):
+		hud.set_status("Materiais insuficientes para evoluir (precisa de %dt)." % mat_cost)
+		audio.play("error", 0.02, -3.0)
+		return
+
+	var prev_h: float = houses.get_target_height(zone, tier, style)
+	var next_tier: int = tier + 1
+	var new_h: float = houses.get_target_height(zone, next_tier, style)
+	var start_ratio: float = clampf(prev_h / maxf(new_h, 0.1), 0.35, 0.85)
+	var center: Vector2 = lot["center"]
+	var yaw: float = houses.facade_heading_at(Vector3(center.x, 0.0, center.y))
+
+	if houses.upgrade_lot(lot_index, true):
 		sim.spend(cost)
-		hud.hide_inspector()
-		hud.set_status("Edifício evoluído para o Nível %d!" % (tier + 1))
+		if mat_cost > 0:
+			sim.spend_materials(mat_cost)
+		var updated_lots: Array[Dictionary] = houses.get_lots()
+		if lot_index < updated_lots.size():
+			_start_construction_site(updated_lots[lot_index], zone, next_tier, yaw, true, start_ratio)
+		var h: float = terrain.mesh_height_at(center.x, center.y) + prev_h + 2.5
+		var mat_txt := " • -%dt" % mat_cost if mat_cost > 0 else ""
+		fx_text.spawn(Vector3(center.x, h, center.y), "Reforma Nível %d (-R$ %dk%s)" % [next_tier, int(cost / 1000), mat_txt], Color("#ffd86b"), 4.0, 1.5)
+		audio.play("upgrade", 0.0)
+		hud.set_status("Reforma iniciada para o Nível %d!" % next_tier)
+		if _inspected_node_name == node_name:
+			_refresh_lot_inspector()
 
 
 func _on_demolish_requested(lot_index: int) -> void:
 	var removed: Dictionary = houses.remove_lot(lot_index)
 	if removed.is_empty():
 		hud.set_status("Nenhum lote selecionado para demolir.")
+		audio.play("error", 0.02, -3.0)
 		return
-	var refund_val: int = int(sim.get_zone_cost(String(removed.get("zone", "residential"))) * 0.5)
+	var node_name: String = String(removed.get("node_name", ""))
+	if not node_name.is_empty():
+		_cancel_site_for_lot(node_name)
+		sim.cancel_incident_for_lot(node_name)
+		_remove_incident_markers_for_lot(node_name)
+		hud.update_incidents(sim.get_active_incidents())
+	if _inspected_node_name == node_name or _inspected_lot_idx == lot_index:
+		_inspected_lot_idx = -1
+		_inspected_node_name = ""
+		_hide_radius_preview()
+
+	var zone: String = String(removed.get("zone", "residential"))
+	var refund_val: int = int(sim.get_zone_cost(zone) * 0.5)
+	var mat_refund: int = int(floor(float(sim.get_material_cost(zone)) * 0.5))
 	sim.refund(refund_val)
+	if mat_refund > 0:
+		sim.add_materials(mat_refund)
+	if removed.has("center"):
+		var c: Vector2 = removed["center"]
+		var h: float = terrain.mesh_height_at(c.x, c.y) + 5.0
+		var fx_txt := "+R$ %dk • +%dt" % [int(refund_val / 1000), mat_refund] if mat_refund > 0 else "+R$ %d mil" % int(refund_val / 1000)
+		fx_text.spawn(Vector3(c.x, h, c.y), fx_txt, Color("#ffd86b"), 4.2, 1.45)
+	audio.play("demolish")
 	neighborhood_details.rebuild()
 	if _xray_active:
 		underground.rebuild()
 	hud.hide_inspector()
-	hud.set_status("Lote demolido (+R$ %d mil de reembolso)." % int(refund_val / 1000))
+	var mat_msg := " e +%dt de materiais" % mat_refund if mat_refund > 0 else ""
+	hud.set_status("Lote demolido (+R$ %d mil%s de reembolso)." % [int(refund_val / 1000), mat_msg])
 
 
 func _save_city() -> void:
@@ -407,36 +1399,65 @@ func _save_city() -> void:
 		var f: Vector3 = p["from"]
 		var t: Vector3 = p["to"]
 		road_data.append({"from": [f.x, f.y, f.z], "to": [t.x, t.y, t.z], "y0": float(p["y0"]), "y1": float(p["y1"])})
-	var payload := {"version": 1, "roads": road_data, "lots": houses.serialize_lots(), "sim": sim.get_save_state()}
+	var payload := {
+		"version": 2,
+		"owned_tiles": terrain.serialize_owned_tiles(),
+		"roads": road_data,
+		"lots": houses.serialize_lots(),
+		"sim": sim.get_save_state(),
+	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file == null:
 		hud.set_status("Erro ao gravar arquivo de salvamento.")
+		audio.play("error", 0.02, -3.0)
 		return
 	file.store_string(JSON.stringify(payload, "\t"))
-	hud.set_status("Cidade salva com sucesso (%d lotes, %d vias)." % [houses.house_count, roads.road_count])
+	audio.play("complete", 0.0, -3.0)
+	_show_toast("CIDADE SALVA", "%d lotes • %d vias • %d áreas" % [houses.house_count, roads.road_count, terrain.get_owned_tiles().size()], Color("#56f0a5"))
+	hud.set_status("Cidade salva com sucesso (%d lotes, %d vias, %d áreas)." % [houses.house_count, roads.road_count, terrain.get_owned_tiles().size()])
 
 
 func _load_city() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
 		hud.set_status("Nenhum save encontrado ainda — pressione F5 primeiro.")
+		audio.play("error", 0.02, -3.0)
 		return
 	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
 	if file == null:
+		hud.set_status("Erro ao ler arquivo de salvamento.")
+		audio.play("error", 0.02, -3.0)
 		return
 	var parsed = JSON.parse_string(file.get_as_text())
 	if not (parsed is Dictionary):
 		hud.set_status("Save inválido ou corrompido.")
+		audio.play("error", 0.02, -3.0)
 		return
+	_road_pending = false
+	_selected_tile = Vector2i(999, 999)
+	_inspected_lot_idx = -1
+	_inspected_node_name = ""
+	_hide_ghosts()
+	_clear_active_sites()
+	_clear_all_incident_markers()
+	fx_text.clear_all()
+	terrain.load_owned_tiles(parsed.get("owned_tiles", [[0, 0]]))
 	roads.load_profiles(parsed.get("roads", []))
 	houses.load_serialized_lots(parsed.get("lots", []))
+	for p in roads.get_profiles():
+		vegetation.clear_segment(p["from"], p["to"], 9.0)
+	for lot in houses.get_lots():
+		vegetation.clear_area(lot["center"], 9.0)
 	neighborhood_details.rebuild()
 	urban_props.rebuild()
 	traffic.rebuild()
 	if _xray_active:
 		underground.rebuild()
 	sim.apply_save_state(parsed.get("sim", {}))
+	hud.update_incidents(sim.get_active_incidents())
 	hud.hide_inspector()
-	hud.set_status("Cidade carregada (%d lotes, %d vias)." % [houses.house_count, roads.road_count])
+	audio.play("complete", 0.0, -3.0)
+	_show_toast("CIDADE CARREGADA", "%d lotes • %d vias • %d áreas" % [houses.house_count, roads.road_count, terrain.get_owned_tiles().size()], Color("#56f0a5"))
+	hud.set_status("Cidade carregada (%d lotes, %d vias, %d áreas)." % [houses.house_count, roads.road_count, terrain.get_owned_tiles().size()])
 
 
 func _setup_sky_and_light() -> void:
@@ -457,7 +1478,7 @@ func _setup_sky_and_light() -> void:
 	_env.adjustment_contrast = 1.07
 	_env.adjustment_saturation = 1.12
 	_env.fog_enabled = true
-	_env.fog_sky_affect = 0.25
+	_env.fog_sky_affect = 0.12
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "Atmosphere"
@@ -469,7 +1490,7 @@ func _setup_sky_and_light() -> void:
 	_sun.shadow_enabled = false
 	_sun.shadow_bias = 0.04
 	_sun.shadow_normal_bias = 1.5
-	_sun.directional_shadow_max_distance = 170.0
+	_sun.directional_shadow_max_distance = 420.0
 	add_child(_sun)
 
 
@@ -508,23 +1529,35 @@ func _apply_quality_preset(high: bool) -> void:
 	_apply_time_preset(_time_index)
 
 
-func _build_lake_depth_map() -> ImageTexture:
+func _build_lake_depth_map(center: Vector3, size: Vector2) -> ImageTexture:
 	var res := 64
 	var img := Image.create(res, res, false, Image.FORMAT_L8)
 	for z_i in range(res):
-		var wz: float = LAKE_POS.z + (float(z_i) / float(res - 1) - 0.5) * LAKE_SIZE.y
+		var wz: float = center.z + (float(z_i) / float(res - 1) - 0.5) * size.y
 		for x_i in range(res):
-			var wx: float = LAKE_POS.x + (float(x_i) / float(res - 1) - 0.5) * LAKE_SIZE.x
-			var depth: float = clampf((LAKE_POS.y - terrain.mesh_height_at(wx, wz)) / 8.0, 0.0, 1.0)
+			var wx: float = center.x + (float(x_i) / float(res - 1) - 0.5) * size.x
+			var depth: float = clampf((center.y - terrain.height_at(wx, wz)) / 8.0, 0.0, 1.0)
 			img.set_pixel(x_i, z_i, Color(depth, depth, depth))
 	return ImageTexture.create_from_image(img)
 
 
-func _create_lake() -> void:
+func _spawn_lake(label: String, pos: Vector3, size: Vector2, base_shader: Shader) -> void:
 	var lake_mesh := PlaneMesh.new()
-	lake_mesh.size = LAKE_SIZE
+	lake_mesh.size = size
 	lake_mesh.subdivide_width = 16
 	lake_mesh.subdivide_depth = 16
+	var lake_mat := ShaderMaterial.new()
+	lake_mat.shader = base_shader
+	lake_mat.set_shader_parameter("depth_map", _build_lake_depth_map(pos, size))
+	var water := MeshInstance3D.new()
+	water.name = label
+	water.mesh = lake_mesh
+	water.material_override = lake_mat
+	water.position = pos
+	add_child(water)
+
+
+func _create_lake() -> void:
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
@@ -556,15 +1589,9 @@ void fragment() {
 	ALPHA = smoothstep(0.0, 0.22, depth_m) * mix(0.76, 0.96, smoothstep(0.3, 3.0, depth_m));
 }
 """
-	var lake_mat := ShaderMaterial.new()
-	lake_mat.shader = shader
-	lake_mat.set_shader_parameter("depth_map", _build_lake_depth_map())
-	var water := MeshInstance3D.new()
-	water.name = "BlueLake"
-	water.mesh = lake_mesh
-	water.material_override = lake_mat
-	water.position = LAKE_POS
-	add_child(water)
+	_spawn_lake("BlueLake", LAKE_POS, LAKE_SIZE, shader)
+	for extra in TERRAIN_SCRIPT.EXTRA_LAKES:
+		_spawn_lake(String(extra["name"]), extra["pos"], extra["size"], shader)
 
 
 func _create_radial_glow_tex() -> ImageTexture:
@@ -658,12 +1685,16 @@ func _update_status() -> void:
 	if hud == null:
 		return
 	var msg := "Explorar • clique em um lote para inspecionar"
-	match current_tool:
-		"road": msg = "Rua • clique no início e fim (snap automático, R$ 5 mil)"
-		"residential": msg = "Residencial • clique no terreno (R$ 10 mil)"
-		"commercial": msg = "Comercial • clique no terreno (R$ 14 mil)"
-		"industrial": msg = "Infra / Serviços • gera energia e água (R$ 18 mil)"
-		"bulldoze": msg = "Demolir • clique em um prédio (50% de reembolso)"
+	if current_tool in BUILD_TOOLS and sim != null and houses != null:
+		var z_label: String = houses.get_zone_label(current_tool)
+		var cost_k: int = int(sim.get_zone_cost(current_tool) / 1000)
+		var mat_c: int = int(sim.get_material_cost(current_tool))
+		msg = "%s • clique no terreno (R$ %d mil • %dt)" % [z_label, cost_k, mat_c]
+	else:
+		match current_tool:
+			"road": msg = "Rua • clique no início e fim (snap automático, R$ 5 mil • 0t)"
+			"bulldoze": msg = "Demolir • clique em um prédio (50% de reembolso)"
+			"expand": msg = "Áreas • clique em um quadrante verde vizinho para comprar"
 	if _xray_active:
 		msg = "[RAIO-X SUBSOLO ATIVO]  " + msg
 	hud.set_status(msg)

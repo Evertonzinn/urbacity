@@ -1,6 +1,6 @@
 extends Node3D
 ## M03+: vias com UV orientado, asfalto PBR procedural (pneus + normal + roughness),
-## meio-fio 3D e saia externa em nó filho RoadVerticalTrim (preserva invariante M02).
+## meio-fio 3D, validação de áreas compradas e saia externa em RoadVerticalTrim.
 
 const ROAD_WIDTH := 8.8
 const SIDEWALK_WIDTH := 11.8
@@ -178,6 +178,17 @@ func _segment_intersection(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Di
 	return {"point": p + r * t, "t": clampf(t, 0.0, 1.0), "u": clampf(u, 0.0, 1.0)}
 
 
+func _segment_within_owned_area(a: Vector3, b: Vector3, length: float) -> bool:
+	if terrain == null or not terrain.has_method("is_world_owned"):
+		return true
+	var span_checks: int = maxi(2, int(ceil(length / 20.0)))
+	for ci in range(span_checks + 1):
+		var pt: Vector3 = a.lerp(b, float(ci) / float(span_checks))
+		if not terrain.is_world_owned(pt.x, pt.z):
+			return false
+	return true
+
+
 func load_initial_roads() -> void:
 	_profiles.clear()
 	var datum: float = terrain.height_at(-12.0, 0.0) + 0.35
@@ -195,6 +206,8 @@ func build_road(start: Vector3, end: Vector3) -> bool:
 	var b := Vector3(roundf(end.x / 3.0) * 3.0, 0.0, roundf(end.z / 3.0) * 3.0)
 	var length: float = _horizontal(a).distance_to(_horizontal(b))
 	if length < 7.0:
+		return false
+	if not _segment_within_owned_area(a, b, length):
 		return false
 
 	for existing in _profiles:
@@ -434,7 +447,6 @@ func _append_junction(
 			_append_strip_uv(curb, Vector3(point.x + sx * 4.35, 0.0, point.y + sz * 4.43),
 					Vector3(point.x + sx * 6.45, 0.0, point.y + sz * 4.43),
 					grade, grade, 0.20, 0.0, CURB_TOP_LIFT)
-			# Face vertical voltada para o centro do cruzamento (sinal corrigido por sx * sz).
 			_append_vertical_edge(curb_faces, Vector3(point.x + sx * 4.33, 0.0, point.y + sz * 4.35),
 					Vector3(point.x + sx * 4.33, 0.0, point.y + sz * 6.45),
 					grade, grade, 0.0, CURB_TOP_LIFT, CURB_BASE_LIFT, (sx * sz) > 0.0, 0.0, 1.0)
@@ -576,7 +588,6 @@ func _rebuild_visuals() -> void:
 		_append_junction(asphalt, sidewalk, curb, curb_faces, junction)
 		_append_crosswalks(paint, junction)
 
-	# Malhas diretas com normal.y > 0.0 (validação M02 no smoke_test.gd)
 	_commit_to(self, asphalt, "RoadSurface", _materials["asphalt"])
 	_commit_to(self, sidewalk, "RoadSidewalk", _materials["sidewalk"])
 	_commit_to(self, curb, "RoadCurb", _materials["curb"])
@@ -584,7 +595,6 @@ func _rebuild_visuals() -> void:
 	_commit_to(self, center, "RoadLanePaint", _materials["center"])
 	_commit_to(self, seams, "SidewalkJoints", _materials["seams"])
 
-	# Acabamentos verticais agrupados em Node3D separado
 	var vertical_trim := Node3D.new()
 	vertical_trim.name = "RoadVerticalTrim"
 	add_child(vertical_trim)
@@ -634,6 +644,8 @@ func can_build_road(start: Vector3, end: Vector3, lots: Array[Dictionary]) -> Di
 	var length: float = _horizontal(a).distance_to(_horizontal(b))
 	if length < 7.0:
 		return {"ok": false, "reason": "Muito curta (< 7 m)", "length": length}
+	if not _segment_within_owned_area(a, b, length):
+		return {"ok": false, "reason": "Fora da área comprada", "length": length}
 	for existing in _profiles:
 		var p: Vector3 = existing["from"]
 		var q: Vector3 = existing["to"]

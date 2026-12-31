@@ -69,7 +69,8 @@ func _create_mmi(label: String, mesh: Mesh, mat: Material, count: int, use_color
 	instance.name = label
 	instance.multimesh = mm
 	instance.material_override = mat
-	instance.custom_aabb = AABB(Vector3(-130.0, -20.0, -130.0), Vector3(260.0, 60.0, 260.0))
+	var half: float = (float(terrain.HALF_SIZE) + 40.0) if terrain != null else 880.0
+	instance.custom_aabb = AABB(Vector3(-half, -40.0, -half), Vector3(half * 2.0, 140.0, half * 2.0))
 	add_child(instance)
 	return mm
 
